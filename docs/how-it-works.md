@@ -106,25 +106,50 @@ to a listener in batches and returns the whole path.
 (`TrackWorker`) appended to one chain, so tracks run one at a time and a job outlives the app's
 process.
 
-- **Ending a job from outside.** A WorkManager cancel or failure takes the jobs queued behind it in
-  the chain along. So `cancel()` and the start-frame check record how the job ended in `JobFiles`
-  (`<id>.end`), and the worker never fails or cancels at WorkManager's level. The worker reads the
-  end file when its turn comes and before it keeps a path.
-- **Files.** `JobFiles` keeps one folder in the app's cache: a finished job's path (`<id>.json`,
-  written through `<id>.json.part`) and the end files. `TrackJobs.prune` removes the files of jobs
-  WorkManager has dropped; it drops a finished job's record after about a day.
+- **Who holds a job's state.** WorkManager says whether a job is queued or running. `JobFiles`
+  says how a job ended: `<id>.json` is a finished path, and `<id>.end` says cancelled, failed or
+  released. `getJob()` reads the files first. WorkManager cannot hold an end. A cancel or a
+  failure at its level takes the jobs queued behind in the chain along, so the worker always
+  succeeds there. It drops the result of a worker it has stopped and starts that worker again.
+  It drops a finished job's record about a day after the job was asked for. A worker reads the
+  files when its turn comes and does nothing for a job that has ended.
+- **One order.** `TrackEvents.ORDER` is held to record a job's end and send its last event, and
+  to send any other event of a job. `cancel()` and the start-frame check end a job from outside
+  its worker under it, and the worker's progress and rows are dropped from then on. So nothing
+  of a job is sent after its last event, `queued` is sent before `running`, and a worker that
+  finishes as `cancel()` arrives is either done and released or cancelled, never both.
+- **Files.** `JobFiles` keeps one folder in the app's files that are not backed up
+  (`getNoBackupFilesDir()`), which the system does not clear when storage is short. A path is
+  written through `<id>.json.part`. An ended job's file stays until `cancel()` releases the job.
+  `TrackJobs.prune`, at each load of the plugin, removes part-written files, a released job's
+  marker once WorkManager has dropped the job, and kept access no job needs.
 - **The start-frame check.** `SeedChecks` runs beside WorkManager as soon as a track is asked for,
   so "nothing to follow" never waits for the job's turn. Nothing to follow is handed to `Outcomes`,
   which fails the job. Any other outcome is dropped and the job reports it when it runs. A check
   whose job is already running is skipped, since the job checks its own start frame first. A check
   that finishes after its job was cancelled leaves nothing behind.
 - **A whole path or none.** The path is kept only once both directions are done, so a stopped or
-  cancelled track never leaves part of a path to report as finished.
-- **Stopped by the system.** WorkManager starts a stopped track again from the beginning. A track
-  is started at most `MAX_ATTEMPTS` times in all, then fails.
+  cancelled track never leaves part of a path to report as finished. A path that is whole when
+  the system stops the worker is kept: the job is done, and the run WorkManager starts next
+  finds it so.
+- **Stopped by the system.** WorkManager starts a stopped track again from the beginning, after
+  10 s for each run so far. A track is started at most `MAX_ATTEMPTS` times in all: the stop of
+  the last one records the job as failed. WorkManager still starts the worker once more, which
+  finds the job failed and returns, and the jobs queued behind wait for that.
 - **Long footage.** An ordinary worker gets about ten minutes. A track over more than
-  `FOREGROUND_AFTER_SECONDS` of footage promotes itself to WorkManager's foreground service first
+  `foregroundAfterSeconds` of footage promotes itself to WorkManager's foreground service first
   (media processing from Android 15, data sync before), with a notification while it runs.
+- **Access to a `content://` video.** Android ends the access a picker gave with the app's
+  process. `TrackJobs.add` keeps it with `takePersistableUriPermission` where the URI offers
+  that, and notes it in `<id>.access`. The access is given up when the last job that notes the
+  URI ends. Access the app had kept itself is never noted, so never given up. Each job carries
+  `TrackEvents.PROCESS` of the process that took its request. A worker in a later process whose
+  video's provider refuses to open it drops the job: it reads as `unknown`, as a job does on
+  iOS after the process ends. In the process that took the request, a video that cannot be
+  opened fails the job as unreadable.
+- **Plugin instances.** An activity replaced in the same process loads a new plugin before the
+  old one is destroyed. `TrackEvents.unlisten` clears the sink only when it is still the
+  destroyed plugin's.
 
 ## Jobs on iOS
 

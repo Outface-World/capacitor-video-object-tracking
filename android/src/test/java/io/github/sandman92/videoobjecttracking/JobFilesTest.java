@@ -7,6 +7,8 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.File;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import org.junit.Rule;
 import org.junit.Test;
@@ -17,6 +19,8 @@ public class JobFilesTest {
 
     private static final String A = "6f1c0a2e-3d6b-4f0e-9a51-0c9d6f3a7b11";
     private static final String B = "0b7e5c9a-1f22-4c3d-8e44-5a6b7c8d9e0f";
+    private static final String C = "a3d2f1e0-9b8c-4d7e-8f60-1a2b3c4d5e6f";
+    private static final String D = "ffffffff-0000-4111-8222-333333333333";
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
@@ -29,7 +33,9 @@ public class JobFilesTest {
     public void aPathIsKeptWholeAndLeavesNoPartFile() throws Exception {
         JobFiles files = files();
         assertNull(files.readPath(A));
+        assertFalse(files.hasPath(A));
         files.keepPath(A, "{\"rows\":[]}");
+        assertTrue(files.hasPath(A));
         assertEquals("{\"rows\":[]}", files.readPath(A));
         assertFalse(files.part(A).exists());
     }
@@ -62,21 +68,66 @@ public class JobFilesTest {
     }
 
     @Test
-    public void filesOfJobsNoLongerHeldAreRemoved() throws Exception {
+    public void anEndedJobIsKeptUntilItIsReleasedAndNoLongerHeld() throws Exception {
         JobFiles files = files();
+        // Done and failed: kept, though WorkManager holds neither any more.
         files.keepPath(A, "{}");
-        files.end(A, JobFiles.End.of(JobFiles.End.RELEASED));
-        files.keepPath(B, "{}");
-        files.end(B, JobFiles.End.of(JobFiles.End.CANCELLED));
-        assertTrue(files.part(B).createNewFile());
-        files.prune(Set.of(A));
+        files.end(B, new JobFiles.End(JobFiles.End.FAILED, "failed", "The system stopped the track 3 times", -1));
+        // Released: its marker stays while the job is held, and goes with it.
+        files.end(C, JobFiles.End.of(JobFiles.End.RELEASED));
+        files.end(D, JobFiles.End.of(JobFiles.End.RELEASED));
+        assertTrue(files.part(A).createNewFile());
+        assertTrue(new File(folder.getRoot(), "jobs/stray").createNewFile());
+
+        assertTrue(files.prune(Set.of(C)).isEmpty());
+
+        assertTrue(files.hasPath(A));
         assertEquals("{}", files.readPath(A));
-        assertEquals(JobFiles.End.RELEASED, files.ended(A).state);
-        assertNull(files.readPath(B));
-        assertNull(files.ended(B));
+        assertEquals(JobFiles.End.FAILED, files.ended(B).state);
+        assertEquals(JobFiles.End.RELEASED, files.ended(C).state);
+        assertNull(files.ended(D));
         String[] left = new File(folder.getRoot(), "jobs").list();
         Arrays.sort(left);
-        assertEquals(Arrays.asList(A + ".end", A + ".json"), Arrays.asList(left));
+        String[] kept = { A + ".json", B + ".end", C + ".end" };
+        Arrays.sort(kept);
+        assertEquals(Arrays.asList(kept), Arrays.asList(left));
+    }
+
+    @Test
+    public void accessIsGivenUpWhenTheLastJobThatKeepsItForgetsIt() throws Exception {
+        JobFiles files = files();
+        String uri = "content://media/picker/0/video/12";
+        assertFalse(files.accessNoted(uri));
+        assertNull(files.forgetAccess(A));
+        files.noteAccess(A, uri);
+        files.noteAccess(B, uri);
+        files.noteAccess(C, "content://media/picker/0/video/13");
+        assertTrue(files.accessNoted(uri));
+        assertNull("another job still reads the video", files.forgetAccess(A));
+        assertEquals(uri, files.forgetAccess(B));
+        assertFalse(files.accessNoted(uri));
+        assertNull(files.forgetAccess(B));
+    }
+
+    @Test
+    public void pruningGivesUpTheAccessOfJobsThatEndedOrAreNoLongerHeld() throws Exception {
+        JobFiles files = files();
+        // Running, held: kept.
+        files.noteAccess(A, "content://videos/a");
+        // Done, cancelled and dropped by WorkManager, each before its access was given up.
+        files.noteAccess(B, "content://videos/b");
+        files.keepPath(B, "{}");
+        files.noteAccess(C, "content://videos/c");
+        files.end(C, JobFiles.End.of(JobFiles.End.CANCELLED));
+        files.noteAccess(D, "content://videos/d");
+
+        List<String> free = files.prune(Set.of(A, B, C));
+
+        Collections.sort(free);
+        assertEquals(Arrays.asList("content://videos/b", "content://videos/c", "content://videos/d"), free);
+        assertTrue(files.accessNoted("content://videos/a"));
+        assertTrue(files.hasPath(B));
+        assertEquals(JobFiles.End.CANCELLED, files.ended(C).state);
     }
 
     @Test

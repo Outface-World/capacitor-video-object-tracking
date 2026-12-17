@@ -1,6 +1,10 @@
 package io.github.sandman92.videoobjecttracking;
 
+import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.UriPermission;
+import android.content.res.AssetFileDescriptor;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.net.Uri;
@@ -12,9 +16,13 @@ final class VideoFile {
 
     private VideoFile() {}
 
+    static boolean isContent(String video) {
+        return video.regionMatches(true, 0, "content://", 0, 10);
+    }
+
     /** Point {@code extractor} at {@code video}. */
     static void open(Context context, String video, MediaExtractor extractor) throws IOException {
-        if (video.regionMatches(true, 0, "content://", 0, 10)) {
+        if (isContent(video)) {
             extractor.setDataSource(context, Uri.parse(video), null);
             return;
         }
@@ -43,6 +51,47 @@ final class VideoFile {
             return null;
         } finally {
             extractor.release();
+        }
+    }
+
+    /**
+     * Keep the app's read access to a content URI past the end of its process, where the URI
+     * offers that. False when it does not, or when the app keeps the access already: that
+     * access is the app's own and is not the plugin's to give up.
+     */
+    static boolean keepAccess(Context context, String video) {
+        Uri uri = Uri.parse(video);
+        ContentResolver resolver = context.getContentResolver();
+        for (UriPermission kept : resolver.getPersistedUriPermissions()) {
+            if (kept.isReadPermission() && kept.getUri().equals(uri)) return false;
+        }
+        try {
+            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            return true;
+        } catch (SecurityException notOffered) {
+            return false;
+        }
+    }
+
+    /** Give up access that {@link #keepAccess} took. */
+    static void releaseAccess(Context context, String video) {
+        try {
+            context.getContentResolver().releasePersistableUriPermission(Uri.parse(video), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException alreadyGone) {
+            // Nothing is kept to give up.
+        }
+    }
+
+    /** Whether the app's access to a content URI has ended: its provider refuses to open it. */
+    static boolean accessEnded(Context context, String video) {
+        if (!isContent(video)) return false;
+        try (AssetFileDescriptor opened = context.getContentResolver().openAssetFileDescriptor(Uri.parse(video), "r")) {
+            return false;
+        } catch (SecurityException refused) {
+            return true;
+        } catch (Exception other) {
+            // Not a matter of access: the run reports it.
+            return false;
         }
     }
 }

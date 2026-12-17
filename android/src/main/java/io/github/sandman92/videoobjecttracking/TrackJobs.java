@@ -8,6 +8,7 @@ import androidx.work.ExistingWorkPolicy;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.WorkInfo;
 import androidx.work.WorkManager;
+import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -19,8 +20,9 @@ import org.json.JSONObject;
 
 /**
  * The tracks the app has asked for: start one, read its job, cancel it. Each is a WorkManager job
- * ({@link TrackWorker}) on one chain. A job ended from outside its worker is recorded in
- * {@link JobFiles}: a WorkManager cancel would cancel the jobs queued behind it too.
+ * ({@link TrackWorker}) on one chain. WorkManager says whether a job is queued or running;
+ * {@link JobFiles} says how one ended. A job is never cancelled at WorkManager's level: that
+ * would cancel the jobs queued behind it too. {@code docs/how-it-works.md} → "Jobs on Android".
  */
 final class TrackJobs {
 
@@ -57,8 +59,18 @@ final class TrackJobs {
         this.files = TrackWorker.files(this.context);
     }
 
+    /** The plugin is going: the checks already asked for still run. */
+    void close() {
+        checks.shutdown();
+    }
+
     /** Queue a track. Returns its job id once WorkManager holds it, so a read straight after finds the job. */
-    synchronized String add(TrackRequest request) throws Exception {
+    String add(TrackRequest request) throws Exception {
+        return add(request, TrackEvents.PROCESS);
+    }
+
+    /** The same, as taken by the process named {@code process}. */
+    String add(TrackRequest request, String process) throws Exception {
         String id = UUID.randomUUID().toString();
         OneTimeWorkRequest job = new OneTimeWorkRequest.Builder(TrackWorker.class)
             .addTag(CHAIN)
@@ -76,11 +88,26 @@ final class TrackJobs {
                     .putBoolean(TrackWorker.KEY_IS_BOX, request.isBox)
                     .putBoolean(TrackWorker.KEY_STREAM, request.stream)
                     .putString(TrackWorker.KEY_TITLE, request.notificationTitle)
+                    .putString(TrackWorker.KEY_PROCESS, process)
                     .build()
             )
             .build();
-        WorkManager.getInstance(context).beginUniqueWork(CHAIN, ExistingWorkPolicy.APPEND_OR_REPLACE, job).enqueue().getResult().get();
-        seedChecks.begin(id);
+        // Held until `queued` is sent: the worker's `running` waits for it.
+        synchronized (TrackEvents.ORDER) {
+            keepAccess(id, request.video);
+            try {
+                WorkManager.getInstance(context)
+                    .beginUniqueWork(CHAIN, ExistingWorkPolicy.APPEND_OR_REPLACE, job)
+                    .enqueue()
+                    .getResult()
+                    .get();
+            } catch (Exception notQueued) {
+                TrackWorker.forgetAccess(context, files, id);
+                throw notQueued;
+            }
+            seedChecks.begin(id);
+            TrackEvents.progress(id, "queued", 0, null);
+        }
         checks.execute(() ->
             seedChecks.run(id, this::started, () ->
                 new TrackRun(
@@ -94,55 +121,75 @@ final class TrackJobs {
                 ).check()
             )
         );
-        TrackEvents.progress(id, "queued", 0, null);
         return id;
+    }
+
+    /**
+     * Keep the app's access to a content URI for the job's life, so the job can read its video
+     * after the app's process ends. Access the app had kept already is left alone.
+     */
+    private void keepAccess(String id, String video) {
+        if (!VideoFile.isContent(video)) return;
+        boolean shared = files.accessNoted(video);
+        if (!shared && !VideoFile.keepAccess(context, video)) return;
+        try {
+            files.noteAccess(id, video);
+        } catch (IOException unrecorded) {
+            // Not noted, it would never be given up.
+            if (!shared) VideoFile.releaseAccess(context, video);
+            Log.w(TAG, "track " + id + ": could not keep access to its video", unrecorded);
+        }
     }
 
     /**
      * Stop a queued or running track, which leaves it {@code cancelled}; release one that has
      * ended, which leaves it {@code unknown}. Nothing for an id that is not known.
      */
-    synchronized void cancel(String id) throws Exception {
-        String state = job(id).getString("state");
-        if ("queued".equals(state) || "running".equals(state)) {
-            files.end(id, JobFiles.End.of(JobFiles.End.CANCELLED));
-            TrackEvents.stop(id);
-            seedChecks.forget(id);
-            // After the end is recorded: a worker keeping its path now removes it itself.
-            files.removePath(id);
-            TrackEvents.progress(id, "cancelled", 0, null);
-        } else if (!"unknown".equals(state)) {
-            files.end(id, JobFiles.End.of(JobFiles.End.RELEASED));
-            files.removePath(id);
+    void cancel(String id) throws Exception {
+        synchronized (TrackEvents.ORDER) {
+            String state = job(id).getString("state");
+            if ("queued".equals(state) || "running".equals(state)) {
+                files.end(id, JobFiles.End.of(JobFiles.End.CANCELLED));
+                seedChecks.forget(id);
+                TrackWorker.forgetAccess(context, files, id);
+                TrackEvents.end(id, "cancelled", null);
+            } else if (!"unknown".equals(state)) {
+                files.end(id, JobFiles.End.of(JobFiles.End.RELEASED));
+                files.removePath(id);
+            }
         }
     }
 
     /** The start-frame check found nothing to follow: the job fails now, queued or running. */
-    private synchronized void failFromCheck(String id, TrackRun.Failure failure) {
-        try {
-            String state = job(id).getString("state");
-            if (!"queued".equals(state) && !"running".equals(state)) return;
-            files.end(id, new JobFiles.End(JobFiles.End.FAILED, failure.reason, failure.getMessage(), failure.point));
-            TrackEvents.stop(id);
-            Log.w(TAG, "track " + id + " failed at the start-frame check: " + failure.getMessage());
-            TrackEvents.progress(id, "failed", 0, TrackWorker.failureJson(failure.reason, failure.getMessage(), failure.point));
-        } catch (Exception error) {
-            Log.w(TAG, "track " + id + ": could not record the start-frame check", error);
+    private void failFromCheck(String id, TrackRun.Failure failure) {
+        synchronized (TrackEvents.ORDER) {
+            try {
+                String state = job(id).getString("state");
+                if (!"queued".equals(state) && !"running".equals(state)) return;
+                files.end(id, new JobFiles.End(JobFiles.End.FAILED, failure.reason, failure.getMessage(), failure.point));
+                TrackWorker.forgetAccess(context, files, id);
+                Log.w(TAG, "track " + id + " failed at the start-frame check: " + failure.getMessage());
+                TrackEvents.end(id, "failed", TrackWorker.failureJson(failure.reason, failure.getMessage(), failure.point));
+            } catch (Exception error) {
+                Log.w(TAG, "track " + id + ": could not record the start-frame check", error);
+            }
         }
     }
 
-    /** Remove the files of jobs WorkManager has dropped: it drops a finished job's record after about a day. */
-    synchronized void prune() {
-        try {
-            Set<String> known = new HashSet<>();
-            for (WorkInfo info : WorkManager.getInstance(context).getWorkInfosByTag(CHAIN).get()) {
-                for (String tag : info.getTags()) {
-                    if (tag.startsWith(JOB_TAG)) known.add(tag.substring(JOB_TAG.length()));
+    /** Remove what no job needs any more. An ended job's own record stays until it is released. */
+    void prune() {
+        synchronized (TrackEvents.ORDER) {
+            try {
+                Set<String> held = new HashSet<>();
+                for (WorkInfo info : WorkManager.getInstance(context).getWorkInfosByTag(CHAIN).get()) {
+                    for (String tag : info.getTags()) {
+                        if (tag.startsWith(JOB_TAG)) held.add(tag.substring(JOB_TAG.length()));
+                    }
                 }
+                for (String uri : files.prune(held)) VideoFile.releaseAccess(context, uri);
+            } catch (Exception error) {
+                Log.w(TAG, "could not clear old jobs' files", error);
             }
-            files.prune(known);
-        } catch (Exception error) {
-            Log.w(TAG, "could not clear old jobs' files", error);
         }
     }
 
@@ -165,38 +212,41 @@ final class TrackJobs {
     }
 
     /** The API's {@code TrackJob} for {@code id}. */
-    synchronized JSONObject job(String id) throws Exception {
+    JSONObject job(String id) throws Exception {
         JSONObject job = new JSONObject().put("jobId", id).put("progress", 0);
         if (!JobFiles.isJobId(id)) return job.put("state", "unknown");
-        JobFiles.End end = files.ended(id);
-        if (end != null) {
-            if (JobFiles.End.FAILED.equals(end.state)) return failed(job, end.reason, end.message, end.point);
-            return job.put("state", JobFiles.End.CANCELLED.equals(end.state) ? "cancelled" : "unknown");
-        }
-        WorkInfo info = workInfo(id);
-        if (info == null) return job.put("state", "unknown");
-        switch (info.getState()) {
-            case ENQUEUED:
-            case BLOCKED:
-                // Also where a track the system stopped waits to start again.
-                return job.put("state", "queued");
-            case RUNNING:
-                return job.put("state", "running").put("progress", info.getProgress().getFloat(TrackWorker.KEY_PROGRESS, 0f));
-            case SUCCEEDED: {
-                Data out = info.getOutputData();
-                String path = out.getBoolean(TrackWorker.KEY_OK, false) ? files.readPath(id) : null;
-                if (path != null) return job.put("state", "done").put("progress", 1).put("path", new JSONObject(path));
-                String reason = out.getString(TrackWorker.KEY_REASON);
-                String message = out.getString(TrackWorker.KEY_MESSAGE);
-                return failed(
-                    job,
-                    reason == null ? TrackRun.REASON_FAILED : reason,
-                    message == null ? "The finished path is no longer kept" : message,
-                    out.getInt(TrackWorker.KEY_POINT, -1)
-                );
+        synchronized (TrackEvents.ORDER) {
+            JobFiles.End end = files.ended(id);
+            if (end != null) {
+                if (JobFiles.End.FAILED.equals(end.state)) return failed(job, end.reason, end.message, end.point);
+                return job.put("state", JobFiles.End.CANCELLED.equals(end.state) ? "cancelled" : "unknown");
             }
-            default:
-                return failed(job, TrackRun.REASON_FAILED, "The system dropped the job", -1);
+            String path = files.readPath(id);
+            if (path != null) return job.put("state", "done").put("progress", 1).put("path", new JSONObject(path));
+            WorkInfo info = workInfo(id);
+            if (info == null) return job.put("state", "unknown");
+            switch (info.getState()) {
+                case ENQUEUED:
+                case BLOCKED:
+                    // Also where a track the system stopped waits to start again.
+                    return job.put("state", "queued");
+                case RUNNING:
+                    return job.put("state", "running").put("progress", info.getProgress().getFloat(TrackWorker.KEY_PROGRESS, 0f));
+                case SUCCEEDED: {
+                    // The worker's end is not in the files: they could not be written, or were removed.
+                    Data out = info.getOutputData();
+                    String reason = out.getString(TrackWorker.KEY_REASON);
+                    String message = out.getString(TrackWorker.KEY_MESSAGE);
+                    return failed(
+                        job,
+                        reason == null ? TrackRun.REASON_FAILED : reason,
+                        message == null ? "The job's record is no longer kept" : message,
+                        out.getInt(TrackWorker.KEY_POINT, -1)
+                    );
+                }
+                default:
+                    return failed(job, TrackRun.REASON_FAILED, "The system dropped the job", -1);
+            }
         }
     }
 }

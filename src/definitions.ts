@@ -37,8 +37,10 @@ export interface VideoObjectTrackingPlugin {
    * files are removed.
    *
    * On a job that has already ended (`done`, `failed` or `cancelled`), release it: its path is
-   * dropped and `getJob()` answers `unknown` from then on. Call this once a finished path has
-   * been read. An id the plugin does not hold resolves without doing anything.
+   * dropped and `getJob()` answers `unknown` from then on. An ended job is kept until it is
+   * released: on Android across restarts of the app, on iOS until the app's process ends. Call
+   * this once a finished path has been read. An id the plugin does not hold resolves without
+   * doing anything.
    *
    * @since 0.1.0
    */
@@ -84,6 +86,10 @@ export interface TrackOptions {
    * The video file on the device: an absolute path, a `file://` URL or, on Android, a
    * `content://` URI. Any other URL is refused as `network-url`. iOS reads the container type
    * from the file's extension.
+   *
+   * On Android the plugin keeps the app's access to a `content://` URI until the job ends, where
+   * the URI offers that. Where it does not and the access ends with the app's process, a job
+   * that has not finished is dropped and reads as `unknown`.
    *
    * @since 0.1.0
    */
@@ -235,7 +241,8 @@ export interface JobOptions {
  * - `done`: finished, with the whole path.
  * - `failed`: ended with a `failure` and no path.
  * - `cancelled`: ended by `cancel()`, with no path.
- * - `unknown`: the plugin holds no job of this id.
+ * - `unknown`: the plugin holds no job of this id. Sent in `trackProgress` only when a job is
+ *   dropped: on Android, when the app's access to the video ended with the app's process.
  */
 export type TrackJobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown';
 

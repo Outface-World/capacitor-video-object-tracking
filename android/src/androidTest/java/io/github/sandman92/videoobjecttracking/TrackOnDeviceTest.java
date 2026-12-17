@@ -5,19 +5,28 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import android.app.ActivityManager;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.work.WorkInfo;
 import androidx.work.WorkManager;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
@@ -53,9 +62,17 @@ public class TrackOnDeviceTest {
         public void progress(double done) {}
     };
 
+    /** A job's rows arrived, on its worker's thread. */
+    private interface OnRows {
+        void rows(String id) throws Exception;
+    }
+
     /** What the jobs sent, in order: {@code id state} and {@code id rows run direction count}. */
     private final List<String> events = Collections.synchronizedList(new ArrayList<>());
+    /** Every {@code trackProgress} event, in order: {@code id state}. */
+    private final List<String> states = Collections.synchronizedList(new ArrayList<>());
     private final List<String> streamed = Collections.synchronizedList(new ArrayList<>());
+    private volatile OnRows onRows;
     private TrackJobs jobs;
 
     private static Context context() {
@@ -74,13 +91,16 @@ public class TrackOnDeviceTest {
     public void startClean() throws Exception {
         WorkManager.getInstance(context()).cancelUniqueWork(TrackJobs.CHAIN).getResult().get();
         WorkManager.getInstance(context()).pruneWork().getResult().get();
+        File[] left = folder().listFiles();
+        if (left != null) for (File file : left) assertTrue(file.delete());
+        TrackWorker.foregroundAfterSeconds = 60;
         jobs = new TrackJobs(context());
-        jobs.prune();
         TrackEvents.listen(
             new TrackEvents.Sink() {
                 @Override
                 public void progress(String id, String state, double progress, String failureJson) {
                     String event = id + " " + state;
+                    states.add(event);
                     if (!"running".equals(state) || !events.contains(event)) events.add(event);
                 }
 
@@ -88,6 +108,12 @@ public class TrackOnDeviceTest {
                 public void rows(String id, int run, boolean forward, String rowsJson, double reachedMs) {
                     events.add(id + " rows " + run + " " + (forward ? "forward" : "backward"));
                     streamed.add(rowsJson);
+                    OnRows then = onRows;
+                    try {
+                        if (then != null) then.rows(id);
+                    } catch (Exception error) {
+                        throw new AssertionError(error);
+                    }
                 }
             }
         );
@@ -96,6 +122,7 @@ public class TrackOnDeviceTest {
     @After
     public void stopListening() throws Exception {
         TrackEvents.listen(null);
+        TrackWorker.foregroundAfterSeconds = 60;
         WorkManager.getInstance(context()).cancelUniqueWork(TrackJobs.CHAIN).getResult().get();
     }
 
@@ -274,9 +301,36 @@ public class TrackOnDeviceTest {
         assertEquals(state, state(id));
     }
 
+    private static File folder() {
+        return new File(context().getNoBackupFilesDir(), TrackWorker.FOLDER);
+    }
+
+    /** The job's {@code trackProgress} states in the order they were sent, a run of the same state as one. */
+    private List<String> statesOf(String id) {
+        List<String> mine = new ArrayList<>();
+        for (String event : new ArrayList<>(states)) {
+            if (!event.startsWith(id)) continue;
+            String state = event.substring(id.length() + 1);
+            if (mine.isEmpty() || !mine.get(mine.size() - 1).equals(state)) mine.add(state);
+        }
+        return mine;
+    }
+
+    /** Runs {@code command} as the shell user and returns what it printed. */
+    private static String shell(String command) throws Exception {
+        ParcelFileDescriptor out = InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand(command);
+        try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(out)) {
+            StringBuilder said = new StringBuilder();
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = in.read(buffer)) > 0) said.append(new String(buffer, 0, n, StandardCharsets.UTF_8));
+            return said.toString();
+        }
+    }
+
     private static List<String> files(String id) {
         List<String> names = new ArrayList<>();
-        File[] all = new File(context().getCacheDir(), "video-object-tracking").listFiles();
+        File[] all = folder().listFiles();
         if (all != null) for (File file : all) if (file.getName().startsWith(id)) names.add(file.getName().substring(id.length()));
         return names;
     }
@@ -385,5 +439,173 @@ public class TrackOnDeviceTest {
         assertTrue(failure.getString("message"), failure.getString("message").startsWith("The device cannot read this file as video"));
         assertFalse(jobs.job(id).has("path"));
         assertFalse(files(id).contains(".json"));
+    }
+
+    @Test
+    public void anEndedJobIsKeptOnceWorkManagerHasDroppedItsRecord() throws Exception {
+        String done = add(request(landscape, 1000, false));
+        waitFor(done, "done");
+        String cancelled = add(request(longClip, 0, false));
+        waitFor(cancelled, "running");
+        jobs.cancel(cancelled);
+        // The chain moves on once the cancelled job's worker has stopped: every job is finished for WorkManager then.
+        String last = add(request(landscape, 1000, false));
+        waitFor(last, "done");
+        jobs.cancel(last);
+
+        WorkManager.getInstance(context()).pruneWork().getResult().get();
+        assertTrue(WorkManager.getInstance(context()).getWorkInfosByTag(TrackJobs.CHAIN).get().isEmpty());
+        TrackJobs later = new TrackJobs(context());
+        later.prune();
+
+        JSONObject job = later.job(done);
+        assertEquals("done", job.getString("state"));
+        assertEquals(LANDSCAPE.frames, job.getJSONObject("path").getJSONArray("rows").length());
+        assertEquals("cancelled", later.job(cancelled).getString("state"));
+        assertEquals("unknown", later.job(last).getString("state"));
+        assertTrue("a released job leaves nothing once WorkManager has dropped it", files(last).isEmpty());
+
+        later.cancel(done);
+        later.cancel(cancelled);
+        assertEquals("unknown", later.job(done).getString("state"));
+        later.prune();
+        assertTrue(files(done).isEmpty());
+        assertTrue(files(cancelled).isEmpty());
+    }
+
+    @Test
+    public void nothingOfAJobIsSentAfterCancelled() throws Exception {
+        AtomicBoolean once = new AtomicBoolean();
+        // Cancel from the worker's own thread between two frames, with its next progress event due.
+        onRows = (id) -> {
+            if (!once.compareAndSet(false, true)) return;
+            Thread.sleep(300);
+            jobs.cancel(id);
+        };
+        String id = add(request(longClip, 0, true));
+        waitFor(id, "cancelled");
+        // Runs once the cancelled job's worker has stopped.
+        String next = add(request(landscape, 1000, false));
+        waitFor(next, "done");
+
+        List<String> mine = statesOf(id);
+        assertEquals(mine.toString(), "cancelled", mine.get(mine.size() - 1));
+        int rowsBefore = 0;
+        boolean over = false;
+        for (String event : new ArrayList<>(events)) {
+            if (event.equals(id + " cancelled")) over = true;
+            else if (event.startsWith(id + " rows")) {
+                assertFalse("rows after cancelled", over);
+                rowsBefore++;
+            }
+        }
+        assertEquals("the batch the cancel came in", 1, rowsBefore);
+        assertEquals("cancelled", state(id));
+    }
+
+    /**
+     * Has JobScheduler stop the running job's worker as it does a job that runs too long. A stop
+     * reaches only a run JobScheduler has started its own job for, which it does late for a run
+     * that follows a stop, so that job is started by hand first.
+     */
+    private boolean stoppedBySystem(String id) throws Exception {
+        long until = System.currentTimeMillis() + 60_000;
+        while (!"running".equals(state(id)) && System.currentTimeMillis() < until) Thread.sleep(50);
+        assertEquals("running", state(id));
+        JobScheduler scheduler = context().getSystemService(JobScheduler.class);
+        // WorkManager schedules in its own namespace from Android 14, and in none before.
+        String namespace = "";
+        if (Build.VERSION.SDK_INT >= 34) {
+            scheduler = scheduler.forNamespace("androidx.work.systemjobscheduler");
+            namespace = "-n androidx.work.systemjobscheduler ";
+        }
+        String app = context().getPackageName();
+        until = System.currentTimeMillis() + 30_000;
+        while ("running".equals(state(id)) && System.currentTimeMillis() < until) {
+            for (JobInfo job : scheduler.getAllPendingJobs()) shell("cmd jobscheduler run -f " + namespace + app + " " + job.getId());
+            shell("cmd jobscheduler timeout " + namespace + app);
+            Thread.sleep(250);
+        }
+        return !"running".equals(state(id));
+    }
+
+    @Test
+    public void aTrackTheSystemStopsThreeTimesFailsAndStaysFailed() throws Exception {
+        String id = add(request(longClip, 0, true));
+        for (int stop = 1; stop <= TrackWorker.MAX_ATTEMPTS; stop++) {
+            assertTrue("stop " + stop, stoppedBySystem(id));
+            if (stop < TrackWorker.MAX_ATTEMPTS) assertEquals("queued", state(id));
+        }
+        assertEquals("failed", state(id));
+        JSONObject failure = jobs.job(id).getJSONObject("failure");
+        assertEquals("failed", failure.getString("reason"));
+        assertEquals("The system stopped the track 3 times", failure.getString("message"));
+
+        // WorkManager starts a stopped worker once more whatever it returned: that run finds the job failed.
+        long until = System.currentTimeMillis() + 90_000;
+        while (workState(id) != WorkInfo.State.SUCCEEDED && System.currentTimeMillis() < until) Thread.sleep(200);
+        assertEquals(WorkInfo.State.SUCCEEDED, workState(id));
+        assertEquals("failed", state(id));
+        assertEquals(Arrays.asList("queued", "running", "queued", "running", "queued", "running", "failed"), statesOf(id));
+        for (String event : new ArrayList<>(events)) assertFalse(event, event.startsWith(id + " rows 4"));
+        assertFalse(files(id).contains(".json"));
+    }
+
+    private static WorkInfo.State workState(String id) throws Exception {
+        List<WorkInfo> infos = WorkManager.getInstance(context())
+            .getWorkInfosByTag("video-object-tracking-job:" + id)
+            .get();
+        return infos.isEmpty() ? null : infos.get(0).getState();
+    }
+
+    private static boolean foreground() {
+        ActivityManager manager = context().getSystemService(ActivityManager.class);
+        for (ActivityManager.RunningServiceInfo service : manager.getRunningServices(Integer.MAX_VALUE)) {
+            if (service.foreground && service.service.getClassName().equals("androidx.work.impl.foreground.SystemForegroundService")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void waitForForeground(boolean wanted) throws Exception {
+        long until = System.currentTimeMillis() + 20_000;
+        while (foreground() != wanted && System.currentTimeMillis() < until) Thread.sleep(50);
+        assertEquals(wanted, foreground());
+    }
+
+    @Test
+    public void aTrackOverTheLimitRunsAsAForegroundServiceUntilItEnds() throws Exception {
+        // The long clip is 20 s and the other 3 s.
+        TrackWorker.foregroundAfterSeconds = 5;
+        String shortOne = add(request(landscape, 1000, false));
+        waitFor(shortOne, "done");
+        assertFalse("a track under the limit", foreground());
+
+        String longOne = add(request(longClip, 0, false));
+        waitFor(longOne, "running");
+        waitForForeground(true);
+        assertEquals("running", state(longOne));
+        jobs.cancel(longOne);
+        waitForForeground(false);
+    }
+
+    @Test
+    public void aJobWhoseVideoTheAppCanNoLongerOpenAfterItsProcessEndedIsDropped() throws Exception {
+        // A provider no app reads without a permission the tests do not hold.
+        String refused = "content://com.android.contacts/contacts";
+        assertTrue(VideoFile.accessEnded(context(), refused));
+        assertFalse(VideoFile.accessEnded(context(), landscape.getPath()));
+        TrackRequest request = TrackRequest.parse(request(landscape, 1000, false).put("video", refused), (video) -> 3000.0);
+
+        String outlived = jobs.add(request, "the process before this one");
+        waitFor(outlived, "unknown");
+        assertEquals(Arrays.asList("queued", "unknown"), statesOf(outlived));
+        assertFalse(jobs.job(outlived).has("failure"));
+
+        // In the process that took the request, the same video fails the job.
+        String here = jobs.add(request);
+        waitFor(here, "failed");
+        assertEquals("unreadable-video", jobs.job(here).getJSONObject("failure").getString("reason"));
     }
 }

@@ -28,48 +28,51 @@ public class VideoObjectTrackingPlugin extends Plugin {
     private final ExecutorService work = Executors.newSingleThreadExecutor();
 
     private TrackJobs jobs;
+    private TrackEvents.Sink sink;
 
     @Override
     public void load() {
         jobs = new TrackJobs(getContext());
-        TrackEvents.listen(
-            new TrackEvents.Sink() {
-                @Override
-                public void progress(String id, String state, double progress, String failureJson) {
-                    try {
-                        JSObject event = new JSObject();
-                        event.put("jobId", id);
-                        event.put("state", state);
-                        event.put("progress", progress);
-                        if (failureJson != null) event.put("failure", new JSObject(failureJson));
-                        notifyListeners("trackProgress", event);
-                    } catch (JSONException impossible) {
-                        Log.w(TAG, "track " + id + ": unreadable failure", impossible);
-                    }
-                }
-
-                @Override
-                public void rows(String id, int run, boolean forward, String rowsJson, double reachedMs) {
-                    try {
-                        JSObject event = new JSObject();
-                        event.put("jobId", id);
-                        event.put("run", run);
-                        event.put("direction", forward ? "forward" : "backward");
-                        event.put("rows", new JSArray(rowsJson));
-                        event.put("reachedMs", reachedMs);
-                        notifyListeners("trackRows", event);
-                    } catch (JSONException impossible) {
-                        Log.w(TAG, "track " + id + ": unreadable rows", impossible);
-                    }
+        sink = new TrackEvents.Sink() {
+            @Override
+            public void progress(String id, String state, double progress, String failureJson) {
+                try {
+                    JSObject event = new JSObject();
+                    event.put("jobId", id);
+                    event.put("state", state);
+                    event.put("progress", progress);
+                    if (failureJson != null) event.put("failure", new JSObject(failureJson));
+                    notifyListeners("trackProgress", event);
+                } catch (JSONException impossible) {
+                    Log.w(TAG, "track " + id + ": unreadable failure", impossible);
                 }
             }
-        );
+
+            @Override
+            public void rows(String id, int run, boolean forward, String rowsJson, double reachedMs) {
+                try {
+                    JSObject event = new JSObject();
+                    event.put("jobId", id);
+                    event.put("run", run);
+                    event.put("direction", forward ? "forward" : "backward");
+                    event.put("rows", new JSArray(rowsJson));
+                    event.put("reachedMs", reachedMs);
+                    notifyListeners("trackRows", event);
+                } catch (JSONException impossible) {
+                    Log.w(TAG, "track " + id + ": unreadable rows", impossible);
+                }
+            }
+        };
+        TrackEvents.listen(sink);
         work.execute(jobs::prune);
     }
 
     @Override
     protected void handleOnDestroy() {
-        TrackEvents.listen(null);
+        // A new activity's plugin may listen already: the old one is destroyed after the new one loads.
+        TrackEvents.unlisten(sink);
+        work.shutdown();
+        jobs.close();
     }
 
     @PluginMethod

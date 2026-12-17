@@ -6,18 +6,22 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * What the plugin keeps on disk for its jobs, in one folder of the app's cache: a finished job's
- * path and, for a job ended from outside its worker, how it ended. Plain Java, so it runs under
- * JUnit. {@code docs/how-it-works.md} → "Jobs on Android".
+ * What the plugin keeps on disk for its jobs, in one folder the system does not clear: a finished
+ * job's path, how a job with no path ended, and the video access kept for a job. An ended job is
+ * read from here alone. Plain Java, so it runs under JUnit. {@code docs/how-it-works.md} → "Jobs
+ * on Android".
  */
 final class JobFiles {
 
-    /** How a job was ended from outside its worker. */
+    /** How a job with no path ended. */
     static final class End {
 
         static final String CANCELLED = "cancelled";
@@ -67,19 +71,18 @@ final class JobFiles {
         return new File(dir, id + ".end");
     }
 
+    private File accessFile(String id) {
+        return new File(dir, id + ".access");
+    }
+
     /** Keep a finished path: whole, or not at all. */
     void keepPath(String id, String json) throws IOException {
-        //noinspection ResultOfMethodCallIgnored
-        dir.mkdirs();
-        File part = part(id);
-        try (FileOutputStream out = new FileOutputStream(part)) {
-            out.write(json.getBytes(StandardCharsets.UTF_8));
-        }
-        if (!part.renameTo(path(id))) {
-            //noinspection ResultOfMethodCallIgnored
-            part.delete();
-            throw new IOException("could not keep the path");
-        }
+        write(path(id), json, "could not keep the path");
+    }
+
+    /** Whether the job is done: its path is kept. */
+    boolean hasPath(String id) {
+        return path(id).isFile();
     }
 
     /** The finished path, or null if there is none. */
@@ -96,24 +99,18 @@ final class JobFiles {
     }
 
     void end(String id, End end) throws IOException {
-        //noinspection ResultOfMethodCallIgnored
-        dir.mkdirs();
         try {
             JSONObject json = new JSONObject().put("state", end.state);
             if (end.reason != null) json.put("reason", end.reason);
             if (end.message != null) json.put("message", end.message);
             if (end.point >= 0) json.put("point", end.point);
-            File part = new File(dir, id + ".end.part");
-            try (FileOutputStream out = new FileOutputStream(part)) {
-                out.write(json.toString().getBytes(StandardCharsets.UTF_8));
-            }
-            if (!part.renameTo(endFile(id))) throw new IOException("could not record how the job ended");
+            write(endFile(id), json.toString(), "could not record how the job ended");
         } catch (JSONException impossible) {
             throw new IOException(impossible);
         }
     }
 
-    /** How the job was ended from outside its worker, or null if it was not. */
+    /** How the job ended with no path, or null if it has not. */
     End ended(String id) {
         File file = endFile(id);
         if (!file.isFile()) return null;
@@ -131,17 +128,87 @@ final class JobFiles {
         }
     }
 
-    /** Remove every file of a job not in {@code known}. */
-    void prune(Set<String> known) {
+    /** The plugin keeps the app's access to the content URI {@code uri} for job {@code id}. */
+    void noteAccess(String id, String uri) throws IOException {
+        write(accessFile(id), uri, "could not record the kept access");
+    }
+
+    /** Whether the plugin keeps access to {@code uri} for any job. */
+    boolean accessNoted(String uri) {
         File[] files = dir.listFiles();
-        if (files == null) return;
+        if (files == null) return false;
+        for (File file : files) {
+            if (file.getName().endsWith(".access") && uri.equals(readOrNull(file))) return true;
+        }
+        return false;
+    }
+
+    /** Job {@code id} needs its video no more. Returns the URI to give up, when no other job keeps it. */
+    String forgetAccess(String id) {
+        File file = accessFile(id);
+        String uri = readOrNull(file);
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
+        return uri == null || accessNoted(uri) ? null : uri;
+    }
+
+    /**
+     * Remove what no job needs: part-written files, a released job's files once it is not in
+     * {@code held}, and the access kept for a job that has ended or is not in {@code held}.
+     * Returns the URIs to give up. The caller holds {@link TrackEvents#ORDER}: no file is being
+     * written meanwhile.
+     */
+    List<String> prune(Set<String> held) {
+        List<String> free = new ArrayList<>();
+        File[] files = dir.listFiles();
+        if (files == null) return free;
+        Set<String> ids = new TreeSet<>();
         for (File file : files) {
             String name = file.getName();
             int dot = name.indexOf('.');
-            if (dot < 0 || !known.contains(name.substring(0, dot))) {
+            String id = dot < 0 ? null : name.substring(0, dot);
+            if (!isJobId(id) || name.endsWith(".part")) {
                 //noinspection ResultOfMethodCallIgnored
                 file.delete();
+            } else {
+                ids.add(id);
             }
+        }
+        for (String id : ids) {
+            End end = ended(id);
+            if (!held.contains(id) && end != null && End.RELEASED.equals(end.state)) {
+                removePath(id);
+                //noinspection ResultOfMethodCallIgnored
+                endFile(id).delete();
+            }
+            if (!held.contains(id) || end != null || hasPath(id)) {
+                String uri = forgetAccess(id);
+                if (uri != null) free.add(uri);
+            }
+        }
+        return free;
+    }
+
+    /** Written whole or not at all. */
+    private void write(File file, String text, String failure) throws IOException {
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        File part = new File(dir, file.getName() + ".part");
+        try (FileOutputStream out = new FileOutputStream(part)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+        if (!part.renameTo(file)) {
+            //noinspection ResultOfMethodCallIgnored
+            part.delete();
+            throw new IOException(failure);
+        }
+    }
+
+    private static String readOrNull(File file) {
+        try {
+            return file.isFile() ? read(file) : null;
+        } catch (IOException unreadable) {
+            return null;
         }
     }
 
