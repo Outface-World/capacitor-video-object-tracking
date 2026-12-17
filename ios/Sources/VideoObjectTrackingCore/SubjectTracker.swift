@@ -7,14 +7,9 @@ public enum TrackSubject: Equatable {
     case points([Float])
 }
 
-/// Follows a boxed subject, or up to three points, from frame to frame in one direction.
-/// `TrackRun` runs one forwards and one backwards from the start frame.
-///
-/// A point follows the picture under it: a 15 px patch (at the 360 px tracking size) tracked by
-/// `FlowPyramid`, then tracked back again. It is lost, for good, the first frame the round trip
-/// misses by more than `pointFbMax` or the patch no longer looks like the one it came from
-/// (`pointNccMin`), or it leaves the frame. A box is followed by `SubjectBox`. The same checks
-/// and thresholds as `SubjectTracker.java` on Android.
+/// Follows a boxed subject, or up to three points, from frame to frame in one direction, with the
+/// same checks and thresholds as `SubjectTracker.java` on Android. `docs/how-it-works.md` →
+/// "A point" and "A box" say how.
 final class SubjectTracker {
     static let pointRadius = 7
     static let pointMinEigen: Float = 6

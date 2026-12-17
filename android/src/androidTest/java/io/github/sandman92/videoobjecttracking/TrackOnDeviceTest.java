@@ -28,10 +28,7 @@ import org.junit.runner.RunWith;
 
 /**
  * The tracker on a device or emulator, through the real decoder and WorkManager: rotation, the
- * 2 % bound on video files encoded from the generated scene, and a job's whole life (queued behind
- * another, streamed, done, cancelled, released, failed).
- *
- * <pre>npm run test:android:device</pre>
+ * 2 % bound on encoded files and a job's whole life. {@code npm run test:android:device} runs it.
  */
 @RunWith(AndroidJUnit4.class)
 public class TrackOnDeviceTest {

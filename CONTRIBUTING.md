@@ -20,10 +20,13 @@
 | `test-vectors/refusals.json` | The options `track()` refuses and the code for each. All three unit suites read it |
 | `example-app/` | A Capacitor app that draws a streamed track over the playing video |
 | `scripts/` | `build-in-app.mjs` and `test-ios-simulator.mjs` |
+| `docs/how-it-works.md` | How the tracker, a run and the jobs work on each platform, and why |
 
-Both platforms hold the same tracker. A change to how a subject is followed, sampled or lost is
-made on both, with the same test on each side (`TrackRunTest.java` and `TrackRunTests.swift`,
-`KnownMotionTest.java` and `KnownMotionTests.swift`).
+Both platforms hold the same tracker, and `docs/how-it-works.md` describes it. A code comment
+holds a constraint in one to three lines; how the tracker works and why goes on that page. A change
+to how a subject is followed, sampled or lost is made on both, with the same test on each side
+(`TrackRunTest.java` and `TrackRunTests.swift`, `KnownMotionTest.java` and
+`KnownMotionTests.swift`).
 
 ## Commands
 

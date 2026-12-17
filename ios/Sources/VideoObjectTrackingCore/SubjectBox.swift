@@ -1,9 +1,7 @@
 import Foundation
 
-/// Follows a boxed subject from frame to frame: a grid of points kept on what they were placed
-/// on, the box moved by their median move, or, in a box found to be mostly background, by the
-/// move of what in it moves otherwise than the background round it, weighted to the middle. The
-/// box keeps its drawn size. The same steps and thresholds as `SubjectBox.java` on Android.
+/// Follows a box drawn loosely round a subject from frame to frame, with the same steps and
+/// thresholds as `SubjectBox.java` on Android. `docs/how-it-works.md` → "A box" says how.
 final class SubjectBox {
     static let grid = 10
     static let radius = 5

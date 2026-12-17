@@ -4,15 +4,9 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * The start-frame checks {@link VideoObjectTrackingPlugin} runs beside WorkManager: as soon as a
- * track is asked for, whether its start frame has anything to follow, so that answer never waits
- * for the job to be run or behind other tracks.
- *
- * <p>Nothing to follow is handed to {@link Outcomes}, which fails the job. Any other outcome
- * (followable, or the check couldn't read the video) is dropped, and the job reports it when it
- * runs. A check whose job is already running is skipped: the job checks its own start frame
- * first. A check that finishes after its job was cancelled leaves nothing behind. Plain Java, so
- * it runs under JUnit.
+ * The start-frame checks {@link VideoObjectTrackingPlugin} runs beside WorkManager, so "nothing
+ * to follow" never waits for the job's turn. Plain Java, so it runs under JUnit.
+ * {@code docs/how-it-works.md} → "Jobs on Android".
  */
 final class SeedChecks {
 

@@ -31,19 +31,9 @@ public struct TrackFailure: Error, Equatable {
 /// A track stopped from outside: cancelled, or the app went to the background.
 struct TrackStopped: Error {}
 
-/// One track: from the start frame forwards to the end of the range, then from the start frame
-/// backwards to its beginning, each side ending where the last point is lost. Hands its rows to
-/// the listener in batches as it goes and returns the whole path. `TrackJobs` runs it.
-///
-/// The start frame is read on its own first, and whether it has anything to follow is answered
-/// before any other footage is read.
-///
-/// Backwards is read in pieces of at most `pieceUs` of footage: a stretch before the start frame
-/// is decoded forwards into memory, tracked in reverse, and the stretch before it read next, so a
-/// subject lost going back costs at most one piece past the loss, and a long clip is slower but
-/// never fails for its length. A piece also fits `bufferBytes`: footage too dense for it gets
-/// shorter pieces. Frames are taken at up to 30 a second, counted from the start frame in both
-/// directions. `TrackRun.java` is the same run on Android.
+/// One track: forwards from the start frame to the end of the range, then backwards to its
+/// beginning. Hands its rows to the listener in batches and returns the whole path.
+/// `TrackRun.java` is the same run on Android. `docs/how-it-works.md` → "A run".
 final class TrackRun {
     /// At most 30 tracked frames a second (a 60 fps clip is tracked on every other frame).
     static let minGapUs: Int64 = 30_000
@@ -214,10 +204,8 @@ final class TrackRun {
         height = frames.height
     }
 
-    /// The frame shown at the start time: the last at or before it, looked for just before it,
-    /// then up to `seedLookbackUs` before it, then as far back as fits the memory budget at 30
-    /// frames a second (for sparse or variable-frame-rate footage), and only then (a start time
-    /// before the first frame) the first one after.
+    /// The frame shown at the start time: the last at or before it, or, for a start time before
+    /// the first frame, the first one after. `docs/how-it-works.md` → "A run" has the order.
     private func seedFrame(_ frames: FrameReader) throws -> LumaFrame {
         var found: LumaFrame?
         let budgetUs = max(Self.seedLookbackUs, Int64(min(bufferBytes / max(1, width * height), 1_000_000)) * Self.minGapUs)

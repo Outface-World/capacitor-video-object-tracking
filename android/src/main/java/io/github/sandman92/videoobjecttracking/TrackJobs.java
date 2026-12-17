@@ -18,14 +18,9 @@ import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 /**
- * The tracks the app has asked for: start one, read its job, cancel it. {@link VideoObjectTrackingPlugin}
- * calls it; it reports through {@link TrackEvents}.
- *
- * <p>Each track is a WorkManager job ({@link TrackWorker}) appended to one chain, so tracks run
- * one at a time and a job outlives the app's process. A job ended from outside its worker
- * ({@code cancel()}, or the start-frame check finding nothing to follow) is recorded in
- * {@link JobFiles} rather than cancelled in WorkManager, which would cancel the jobs queued
- * behind it too.
+ * The tracks the app has asked for: start one, read its job, cancel it. Each is a WorkManager job
+ * ({@link TrackWorker}) on one chain. A job ended from outside its worker is recorded in
+ * {@link JobFiles}: a WorkManager cancel would cancel the jobs queued behind it too.
  */
 final class TrackJobs {
 
@@ -136,7 +131,7 @@ final class TrackJobs {
         }
     }
 
-    /** Remove the files of jobs WorkManager no longer holds: it drops a finished job's record after about a day. */
+    /** Remove the files of jobs WorkManager has dropped: it drops a finished job's record after about a day. */
     synchronized void prune() {
         try {
             Set<String> known = new HashSet<>();

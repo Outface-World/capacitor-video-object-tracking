@@ -12,12 +12,8 @@ import org.json.JSONObject;
 
 /**
  * What the plugin keeps on disk for its jobs, in one folder of the app's cache: a finished job's
- * path ({@code <id>.json}, written through {@code <id>.json.part}) and, for a job ended from
- * outside its worker, how it ended ({@code <id>.end}).
- *
- * <p>The end file is how {@code cancel()} and the start-frame check end a job without a
- * WorkManager cancel, which would also cancel the jobs queued behind it in the chain. The worker
- * reads it when its turn comes and before it keeps a path. Plain Java, so it runs under JUnit.
+ * path and, for a job ended from outside its worker, how it ended. Plain Java, so it runs under
+ * JUnit. {@code docs/how-it-works.md} → "Jobs on Android".
  */
 final class JobFiles {
 

@@ -1,9 +1,8 @@
 import XCTest
 @testable import VideoObjectTrackingCore
 
-/// The example app's generated clip (`example-app/src/assets/clip.mp4`, made by
-/// `example-app/scripts/make-clip.mjs`): 30 s of 1920 × 1080 in which a 240 × 360 card moves once
-/// round an ellipse. A box on the card and three points on it are followed through all 900 frames,
+/// The example app's generated clip, in which `example-app/scripts/make-clip.mjs` moves a card
+/// once round an ellipse. A box and three points on the card are followed through all 900 frames,
 /// within 2 % of the frame's width of where the script put the card.
 final class ExampleClipTests: XCTestCase {
     private static let bound = 0.02

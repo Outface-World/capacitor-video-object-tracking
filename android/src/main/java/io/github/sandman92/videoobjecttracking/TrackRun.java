@@ -5,20 +5,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * One track: from the start frame forwards to the end of the range, then from the start frame
- * backwards to its beginning, each side ending where the last point is lost. Hands its rows to
- * the listener in batches as it goes and returns the whole path. {@link TrackWorker} runs it
- * under WorkManager.
- *
- * <p>The start frame is read on its own first, and whether it has anything to follow is answered
- * before any other footage is read.
- *
- * <p>Backwards is read in pieces of at most {@link #PIECE_US} of footage: a stretch before the
- * start frame is decoded forwards into memory, tracked in reverse, and the stretch before it read
- * next, so a subject lost going back costs at most one piece past the loss, and a long clip is
- * slower but never fails for its length. A piece also fits {@code bufferBytes}: footage too dense
- * for it (high frame rates) gets shorter pieces. Frames are taken at up to 30 a second, counted
- * from the start frame in both directions.
+ * One track: forwards from the start frame to the end of the range, then backwards to its
+ * beginning. Hands its rows to the listener in batches and returns the whole path.
+ * {@code docs/how-it-works.md} → "A run".
  */
 final class TrackRun {
 
@@ -243,10 +232,8 @@ final class TrackRun {
     }
 
     /**
-     * The frame shown at the start time: the last at or before it, looked for just before it,
-     * then up to {@link #SEED_LOOKBACK_US} before it, then as far back as fits the memory budget
-     * at 30 frames a second (for sparse or variable-frame-rate footage), and only then (a start
-     * time before the first frame) the first one after.
+     * The frame shown at the start time: the last at or before it, or, for a start time before
+     * the first frame, the first one after. {@code docs/how-it-works.md} → "A run" has the order.
      */
     private LumaFrame seedFrame(FrameReader frames) throws Failure, IOException, InterruptedException {
         LumaFrame[] found = { null };

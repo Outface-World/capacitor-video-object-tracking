@@ -23,10 +23,8 @@ public class TrackRunTest {
     private static final long FRAME_US = 33_333;
 
     /**
-     * Smooth texture sliding right (1.5 px a frame unless told otherwise), at 30 fps unless told
-     * otherwise; frames before {@code lostBefore} and from {@code lostFrom}
-     * on are another picture. Keeps what was read, to check how much a track
-     * reads.
+     * Smooth texture sliding right, 1.5 px a frame at 30 fps unless told otherwise. Frames before
+     * {@code lostBefore} and from {@code lostFrom} on are another picture. Keeps what was read.
      */
     private static final class Clip implements FrameReader {
 

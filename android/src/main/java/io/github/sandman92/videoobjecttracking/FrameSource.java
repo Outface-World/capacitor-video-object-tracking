@@ -14,15 +14,8 @@ import java.nio.ByteBuffer;
 import java.util.PriorityQueue;
 
 /**
- * Decodes a video's frames for the tracker: each one's
- * brightness only, scaled to {@link #SHORT_SIDE} on its short side and
- * turned upright, so the tracker's coordinates are the picture as shown.
- *
- * MediaCodec on the hardware decoder, into byte buffers rather than a
- * surface, so the frames never pass through the GPU or the WebView. A range
- * is decoded forwards from the sync frame before it; reading backwards is
- * {@link TrackRun}'s job, by decoding a stretch forwards into memory and
- * walking it in reverse.
+ * Decodes a video's frames for the tracker: brightness only, {@link #SHORT_SIDE} on the short side,
+ * turned upright. {@code docs/how-it-works.md} → "Frames".
  */
 final class FrameSource implements FrameReader {
 
@@ -33,10 +26,8 @@ final class FrameSource implements FrameReader {
     static final long STALL_MS = 10_000;
 
     /**
-     * How long the decoder has gone without taking or giving a buffer, counted
-     * in polls. A gap between two polls counts for {@link #POLL_MS} at most:
-     * the system can freeze a process in the background for minutes, and that
-     * is not the decoder stalling.
+     * How long the decoder has gone without taking or giving a buffer. A gap between two polls
+     * counts for {@link #POLL_MS} at most: the system can freeze a background process for minutes.
      */
     static final class Stall {
 
@@ -136,10 +127,8 @@ final class FrameSource implements FrameReader {
     }
 
     /**
-     * Frames held back to put them in presentation order. MediaCodec is meant
-     * to hand them over in that order, but not every decoder does (the
-     * emulator's gives B-frames in decode order), and a tracker fed frames
-     * out of order would jump back and forth.
+     * Frames held back to put them in presentation order: not every decoder hands them over in
+     * that order (the emulator's gives B-frames in decode order).
      */
     static final int REORDER = 16;
 
@@ -239,10 +228,9 @@ final class FrameSource implements FrameReader {
     }
 
     /**
-     * Area-average the brightness inside {@code [left, right) × [top, bottom)}
-     * down to {@code w × h}, one byte a pixel. Each sample is the byte at
-     * {@code highByte} within its {@code pixelStride} bytes: 0 for 8-bit, 1
-     * for 16-bit little-endian samples whose value is in the top bits.
+     * Area-average the brightness inside {@code [left, right) × [top, bottom)} down to
+     * {@code w × h}. A sample is the byte at {@code highByte} of its {@code pixelStride} bytes:
+     * 0 for 8-bit, 1 for 16-bit little-endian samples.
      */
     static byte[] downscale(
         ByteBuffer y,

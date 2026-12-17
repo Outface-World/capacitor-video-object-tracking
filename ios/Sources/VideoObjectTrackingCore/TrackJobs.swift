@@ -1,13 +1,9 @@
 import Foundation
 import os
 
-/// The tracks the app has asked for, run one at a time off the main thread, and the start-frame
-/// check each gets as soon as it is asked for.
-///
-/// Jobs are held in memory: they end with the process. A track running when the app goes to the
-/// background is stopped and put back in the queue, since iOS takes the decoder away there, and
-/// starts again from the beginning when the app returns. A stopped or cancelled track never
-/// leaves part of a path.
+/// The tracks the app has asked for, run one at a time off the main thread. Jobs are held in
+/// memory, and a track running when the app goes to the background is put back in the queue.
+/// `docs/how-it-works.md` → "Jobs on iOS".
 public final class TrackJobs {
     /// Where a job's events go. Called on one serial queue, in the order they happened.
     public struct Events {

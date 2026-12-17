@@ -4,9 +4,7 @@ import java.util.Random;
 
 /**
  * The generated test scene: a textured square moving at known positions over a textured
- * background that moves another way. The unit tests track its frames as they are; the on-device
- * tests encode them into a video file first. {@code KnownMotion.swift} draws the same scene for
- * the iOS tests.
+ * background that moves another way. {@code KnownMotion.swift} draws the same scene on iOS.
  */
 final class KnownMotion {
 

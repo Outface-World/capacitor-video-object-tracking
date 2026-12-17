@@ -8,11 +8,8 @@ import java.util.Random;
 import org.junit.Test;
 
 /**
- * A box picks out its subject: in a box drawn loosely
- * round a player, mostly over still background, it follows what moves
- * otherwise than the background, and the thing nearer the middle when two
- * do; a box that is mostly its subject, or has nothing moving in it, moves
- * as a whole. Synthetic footage at the tracking size.
+ * A box picks out its subject, on generated footage at the tracking size. The cases are the ones
+ * {@code docs/how-it-works.md} → "A box" describes.
  */
 public class SubjectBoxTest {
 

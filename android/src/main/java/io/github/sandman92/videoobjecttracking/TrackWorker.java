@@ -19,23 +19,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Runs one track ({@link TrackRun}) under WorkManager: on the device, off the main thread, with
- * no network.
- *
- * <p>WorkManager keeps a track going while the app is in the background and, if the system stops
- * it, starts it again by itself, from the beginning. The path is kept only once both directions
- * are done, so a stopped or cancelled track never leaves part of a path for
- * {@link VideoObjectTrackingPlugin} to report as finished.
- *
- * <p>An ordinary worker gets about ten minutes before WorkManager stops it. A track over more
- * than {@link #FOREGROUND_AFTER_SECONDS} of footage promotes itself to WorkManager's foreground
- * service first (media processing on Android 15, data sync before), with a notification while it
- * runs, so a long range can finish. One the system stops anyway is started again at most
- * {@link #MAX_ATTEMPTS} times in all, then fails, so it never loops for ever.
- *
- * <p>The worker never fails or cancels at WorkManager's level: the jobs are one chain, and
- * either would take the jobs queued behind it along. A job ended from outside is in
- * {@link JobFiles}.
+ * Runs one track ({@link TrackRun}) under WorkManager. It never fails or cancels at WorkManager's
+ * level: either would take the jobs queued behind it in the chain along.
+ * {@code docs/how-it-works.md} → "Jobs on Android".
  */
 public class TrackWorker extends Worker {
 

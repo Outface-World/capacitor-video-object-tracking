@@ -3,50 +3,9 @@ package io.github.sandman92.videoobjecttracking;
 import java.util.Arrays;
 
 /**
- * A boxed subject followed from frame to frame, picking out
- * the subject inside a box drawn loosely round it. {@link
- * SubjectTracker} uses it for a box; plain Java, no Android types, so it
- * runs under JUnit. The iOS port is {@code SubjectBox} in
- * {@code SubjectTracker.swift}: keep the two in step.
- *
- * <p><b>Its points.</b> A {@link #GRID}-square grid of points is placed over
- * the box on the seed frame, and each point is followed by
- * {@link OpticalFlow} there and back, frame after frame. A point is dropped
- * the first frame its round trip misses by more than {@link #DROP_FB} or its
- * patch no longer looks like the one it came from ({@link #DROP_NCC}); once
- * fewer than {@link #REFILL} of them are left, the dropped ones are placed
- * again at their places in the box (each keeping its place's running
- * measure, below). The box keeps the size it was drawn at and moves by its
- * points' moves.
- *
- * <p><b>The subject.</b> A box drawn loosely round a player is mostly
- * background, and the median move of all its points is the background's, so on
- * its own it would stay put while the player moves on. So the box also follows
- * a ring of points just outside it (as far as it is on the picture), whose
- * median move is the background's, and each of its own points keeps a running
- * measure ({@link #MEMORY}) of how far it moves otherwise. Points past {@link
- * #MOVING} are the subject, when there are at least {@link #SUBJECT_MIN_POINTS}
- * of them covering at least {@link #SUBJECT_MIN_SHARE} of the ellipse in the
- * box. Over the first {@link #DECIDE_STEPS} frames in which a subject shows,
- * the box settles whether it is mostly background: whether the median move of
- * all its points is nearer the background's than the subject's. If it is, it
- * moves from then on by its subject's points alone, leaving out what moves with
- * the background, each weighted by how near the middle of the box it was placed
- * (a Gaussian, {@link #MIDDLE_SIGMA} of the half-size), so that of two things
- * moving in the box it follows the one nearer the middle. If not (the box is
- * mostly its subject), it moves by the median of all its points and stops
- * following the ring. Until it has settled, each frame goes by
- * the evidence so far; with nothing moving otherwise, it moves by all its
- * points. It must settle within {@link #DECIDE_WITHIN} frames of the seed
- * (about 1 s): by then, if too little has moved otherwise, it is its subject
- * for good, so someone passing through a box round a player standing still is
- * never taken for the player.
- *
- * <p><b>Lost</b>, for good, when too few of its points come back
- * ({@link SubjectTracker#BOX_MIN_POINTS}), when they disagree too much
- * ({@link SubjectTracker#BOX_FB_MAX}, {@link SubjectTracker#BOX_NCC_MIN}),
- * when fewer than 4 are kept, or when its centre leaves the frame. Points
- * over plain background drop every frame, which loses nothing.
+ * Follows a box drawn loosely round a subject from frame to frame. Plain Java, so it runs under
+ * JUnit. {@code SubjectBox.swift} is the same class on iOS: keep the two in step.
+ * {@code docs/how-it-works.md} → "A box" says how it picks out the subject.
  */
 final class SubjectBox {
 

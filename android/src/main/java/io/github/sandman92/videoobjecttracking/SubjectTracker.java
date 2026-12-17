@@ -3,28 +3,8 @@ package io.github.sandman92.videoobjecttracking;
 import java.util.Arrays;
 
 /**
- * Follows a boxed subject, or up to three points, from frame to frame in one
- * direction. {@link TrackRun} runs one forwards and one
- * backwards from the seed frame.
- *
- * <p>A <b>point</b> follows the picture under it: a 15 px patch (at the
- * 360 px tracking size) tracked by {@link OpticalFlow}, then tracked back
- * again. It is lost, for good, the first frame the round trip misses by more
- * than {@link #POINT_FB_MAX} or the patch no longer looks like the one it
- * came from ({@link #POINT_NCC_MIN}), or it leaves the frame. Both checks
- * matter: given a frame where the picture has changed entirely, the flow
- * still settles on some look-alike nearby, and on synthetic texture a looser
- * pair (1.5 px, 0.5 over 9 px) let one point in seven through. It knows
- * nothing of joints: a point on a knee follows the cloth over the knee.
- *
- * <p>A <b>box</b> is followed by {@link SubjectBox}: a grid of points kept
- * on what they were placed on, the box moved by their median move, or, in a
- * box that is mostly background, by the move of what in it moves otherwise
- * than the background, weighted to the middle. It keeps the size it
- * was drawn at. Whether a box has anything to follow is asked here, of the
- * box as drawn.
- *
- * <p>Plain Java, no Android types, so it runs under JUnit.
+ * Follows a boxed subject, or up to three points, from frame to frame in one direction. Plain
+ * Java, so it runs under JUnit. {@code docs/how-it-works.md} → "A point" and "A box" say how.
  */
 final class SubjectTracker {
 

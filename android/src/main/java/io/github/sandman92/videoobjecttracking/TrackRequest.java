@@ -5,10 +5,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * A {@code track()} call's options, checked. A request the plugin cannot run is a {@link Refusal}
- * whose code is one of the API's {@code TrackRefusalReason}s, checked in the order
- * {@code src/definitions.ts} gives. {@code TrackRequest.swift} makes the same checks on iOS, and
- * both run the cases in {@code test-vectors/refusals.json}. Plain Java, so it runs under JUnit.
+ * A {@code track()} call's options, checked in the order {@code src/definitions.ts} lists the
+ * refusal reasons. {@code TrackRequest.swift} makes the same checks on iOS, and both run the
+ * cases in {@code test-vectors/refusals.json}. Plain Java, so it runs under JUnit.
  */
 final class TrackRequest {
 

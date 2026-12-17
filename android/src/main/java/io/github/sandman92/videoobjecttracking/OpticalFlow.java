@@ -1,15 +1,9 @@
 package io.github.sandman92.videoobjecttracking;
 
 /**
- * Pyramidal Lucas–Kanade optical flow, the tracker's one primitive: where a
- * small patch of one frame went in the next.
- *
- * Written out here rather than taken from a library: Android has no
- * platform tracker that starts from a box or a point, and the libraries that
- * have one add tens of megabytes to the app for what is a few hundred lines.
- * Plain Java with no Android types, so it runs under JUnit.
- *
- * Coordinates are pixels of level 0, the frame as decoded for tracking.
+ * Pyramidal Lucas–Kanade optical flow: where a small patch of one frame went in the next.
+ * Coordinates are pixels of level 0, the frame as decoded for tracking. Plain Java, so it runs
+ * under JUnit. {@code docs/how-it-works.md} → "Optical flow" says why it is written out here.
  */
 final class OpticalFlow {
 
@@ -159,10 +153,9 @@ final class OpticalFlow {
     }
 
     /**
-     * Where each point of {@code from} went in {@code to}. {@code points} is
-     * {@code [x0, y0, x1, y1, …]}; {@code out} gets the same layout, and
-     * {@code ok[i]} says whether point {@code i} was found at all (a patch
-     * with no texture, or one that left the frame, is not).
+     * Where each point of {@code from} went in {@code to}. {@code points} and {@code out} are
+     * {@code [x0, y0, x1, y1, …]}. {@code ok[i]} is false for a point that was not found: a patch
+     * with no texture, or one that left the frame.
      */
     static void track(Pyramid from, Pyramid to, float[] points, float[] out, boolean[] ok, int radius) {
         int count = points.length / 2;
