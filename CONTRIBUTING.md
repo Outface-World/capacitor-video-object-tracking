@@ -35,7 +35,7 @@ to how a subject is followed, sampled or lost is made on both, with the same tes
 | `npm run build` | `docgen`, `tsc`, `rollup` |
 | `npm run lint` / `npm run fmt` | ESLint, Prettier (TypeScript and Java) and SwiftLint; `fmt` fixes what it can |
 | `npm test` | Vitest: the web stub, the refusal table and the package's declared versions and permissions |
-| `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, the job files and the refusals |
+| `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, the job files, the order of a job's events and the refusals |
 | `npm run test:ios` | XCTest on the Mac (`swift test`): the same suites in Swift, plus the frame reader on generated video files |
 | `npm run verify` | Builds each platform: `verify:ios` (`xcodebuild`), `verify:android` (`./gradlew clean build test`), `verify:web` |
 | `npm run test:android:device` | The instrumented tests on a connected device or emulator: generated video files through `MediaCodec`, and jobs through WorkManager |
