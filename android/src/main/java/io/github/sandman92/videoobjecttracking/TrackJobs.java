@@ -20,9 +20,8 @@ import org.json.JSONObject;
 
 /**
  * The tracks the app has asked for: start one, read its job, cancel it. Each is a WorkManager job
- * ({@link TrackWorker}) on one chain. WorkManager says whether a job is queued or running;
- * {@link JobFiles} says how one ended. A job is never cancelled at WorkManager's level: that
- * would cancel the jobs queued behind it too. {@code docs/how-it-works.md} → "Jobs on Android".
+ * ({@link TrackWorker}) on one chain, never cancelled at WorkManager's level: that would cancel
+ * the jobs queued behind it too. {@code docs/how-it-works.md} → "Jobs on Android".
  */
 final class TrackJobs {
 

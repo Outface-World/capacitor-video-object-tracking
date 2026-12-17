@@ -7,9 +7,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * How a job's worker reaches the plugin in the same process: its progress and rows on the way
- * out, a request to stop on the way in. A worker the system runs with no plugin loaded (the app
- * has no WebView yet) sends to nobody; the finished path holds every row either way.
- * {@code docs/how-it-works.md} → "Jobs on Android".
+ * out, a request to stop on the way in. A worker the system runs with no plugin loaded sends to
+ * nobody; the finished path holds every row. {@code docs/how-it-works.md} → "Jobs on Android".
  */
 final class TrackEvents {
 

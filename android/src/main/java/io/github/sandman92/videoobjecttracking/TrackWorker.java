@@ -21,9 +21,8 @@ import org.json.JSONObject;
 
 /**
  * Runs one track ({@link TrackRun}) under WorkManager. It never fails or cancels at WorkManager's
- * level: either would take the jobs queued behind it in the chain along. How the job ended is
- * recorded in {@link JobFiles}, since WorkManager drops the result of a worker it has stopped.
- * {@code docs/how-it-works.md} → "Jobs on Android".
+ * level: either would take the jobs queued behind it in the chain along. {@link JobFiles} records
+ * how the job ended. {@code docs/how-it-works.md} → "Jobs on Android".
  */
 public class TrackWorker extends Worker {
 

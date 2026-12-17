@@ -14,10 +14,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * What the plugin keeps on disk for its jobs, in one folder the system does not clear: a finished
- * job's path, how a job with no path ended, and the video access kept for a job. An ended job is
- * read from here alone. Plain Java, so it runs under JUnit. {@code docs/how-it-works.md} → "Jobs
- * on Android".
+ * What the plugin keeps on disk for its jobs, in a folder the system does not clear: a finished
+ * job's path, how a job with no path ended, and the video access kept for a job. Plain Java, so
+ * it runs under JUnit. {@code docs/how-it-works.md} → "Jobs on Android".
  */
 final class JobFiles {
 
@@ -154,9 +153,8 @@ final class JobFiles {
 
     /**
      * Remove what no job needs: part-written files, a released job's files once it is not in
-     * {@code held}, and the access kept for a job that has ended or is not in {@code held}.
-     * Returns the URIs to give up. The caller holds {@link TrackEvents#ORDER}: no file is being
-     * written meanwhile.
+     * {@code held}, and the access of a job that has ended or is not in {@code held}. Returns
+     * the URIs to give up. The caller holds {@link TrackEvents#ORDER}: no file is being written.
      */
     List<String> prune(Set<String> held) {
         List<String> free = new ArrayList<>();
