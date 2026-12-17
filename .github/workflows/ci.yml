@@ -1,0 +1,170 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Every job gets a read-only token unless it says otherwise.
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 22
+  JAVA_VERSION: 21
+
+jobs:
+  checks:
+    name: Checks (build, lint, Vitest, JUnit, XCTest, verify)
+    runs-on: macos-15
+    env:
+      SWIFTLINT_VERSION: 0.65.1
+      SWIFTLINT_SHA256: c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: zulu
+          java-version: ${{ env.JAVA_VERSION }}
+      - run: npm ci
+      # SwiftLint's release binary at an exact version, checked against its published SHA-256 digest.
+      - name: Install SwiftLint
+        run: |
+          set -eu
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          curl -fsSLo swiftlint.zip "https://github.com/realm/SwiftLint/releases/download/$SWIFTLINT_VERSION/portable_swiftlint.zip"
+          printf '%s  swiftlint.zip\n' "$SWIFTLINT_SHA256" | shasum -a 256 -c -
+          unzip -q swiftlint.zip swiftlint -d "$bin"
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: npm run build
+      - name: Lint
+        run: |
+          swiftlint version
+          npm run lint
+      - name: Typecheck and Vitest
+        run: npm run typecheck && npm test
+      - name: Android unit tests (JUnit)
+        run: npm run test:android
+      - name: iOS core tests (XCTest)
+        run: npm run test:ios
+      # The iOS build resolves the newest capacitor-swift-pm, whose Capacitor 8 binaries need Xcode 26.
+      - name: Verify (iOS build, Android build, web build)
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+        run: npm run verify
+
+  # The plugin as npm would publish it, installed in a new app made by each Capacitor's own CLI and
+  # built: the newest release of each major the plugin supports (scripts/build-in-app.mjs).
+  app-android:
+    name: Capacitor ${{ matrix.capacitor }} app (Android)
+    strategy:
+      fail-fast: false
+      matrix:
+        capacitor: ['7', '8']
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: zulu
+          java-version: ${{ env.JAVA_VERSION }}
+      - name: Build the plugin into an Android app
+        env:
+          CAPACITOR: ${{ matrix.capacitor }}
+        run: npm run test:app -- "$CAPACITOR" --platforms android
+
+  app-ios:
+    name: Capacitor ${{ matrix.capacitor }} app (iOS)
+    strategy:
+      fail-fast: false
+      matrix:
+        # Capacitor 7 is built with Xcode 16; Capacitor 8 needs Xcode 26.
+        include:
+          - capacitor: '7'
+            xcode: Xcode_16.4
+          - capacitor: '8'
+            xcode: Xcode_26.3
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Build the plugin into an iOS app, with Swift Package Manager and with CocoaPods
+        env:
+          CAPACITOR: ${{ matrix.capacitor }}
+          DEVELOPER_DIR: /Applications/${{ matrix.xcode }}.app/Contents/Developer
+        run: npm run test:app -- "$CAPACITOR" --platforms ios-spm,ios-cocoapods
+
+  workflows:
+    name: Workflow checks
+    # zizmor (security) and actionlint (correctness) over the workflows and the release checks
+    # action. A high or medium zizmor finding, or an actionlint error, fails the job. Both tools are
+    # release binaries at exact versions, checked against their published SHA-256 digests.
+    runs-on: ubuntu-latest
+    env:
+      ZIZMOR_VERSION: 1.31.1
+      ZIZMOR_SHA256: d185f726bdaf92df78273217dfdd24ebcd6b0ef48cf3ce776ff5762b6e138c99
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install zizmor and actionlint
+        run: |
+          set -eu
+          bin="$RUNNER_TEMP/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          curl -fsSLo zizmor.tar.gz "https://github.com/zizmorcore/zizmor/releases/download/v$ZIZMOR_VERSION/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSLo actionlint.tar.gz "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          printf '%s  zizmor.tar.gz\n%s  actionlint.tar.gz\n' "$ZIZMOR_SHA256" "$ACTIONLINT_SHA256" | sha256sum -c -
+          tar -xzf zizmor.tar.gz -C "$bin" zizmor
+          tar -xzf actionlint.tar.gz -C "$bin" actionlint
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: zizmor (fails on high or medium)
+        run: |
+          zizmor --version
+          zizmor --offline --min-severity medium --format github .
+      - name: actionlint
+        run: |
+          actionlint --version
+          actionlint -color
+
+  verify:
+    name: Verify
+    # One check for a branch ruleset to require. It runs whatever happened to the others, because a
+    # skipped check satisfies a ruleset.
+    needs: [checks, app-android, app-ios, workflows]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every job passed
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          set -eu
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS"

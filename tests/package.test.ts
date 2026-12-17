@@ -53,3 +53,52 @@ describe('the published package', () => {
     ]);
   });
 });
+
+function sources(dir: string, extension: string): string[] {
+  return (fs.readdirSync(path.join(root, dir), { recursive: true }) as string[])
+    .filter((file) => file.endsWith(extension))
+    .map((file) => path.join(dir, file));
+}
+
+describe('the native code', () => {
+  it('uses no network API on either platform', () => {
+    const files = [...sources('android/src/main', '.java'), ...sources('ios/Sources', '.swift')];
+    expect(files.length).toBeGreaterThan(10);
+    const network =
+      /\bjava\.net\.(?!URI\b)|\bjavax\.net\b|HttpURLConnection|okhttp|\bURLSession\b|NSURLConnection|\bimport Network\b|CFNetwork|WebSocket/;
+    expect(files.filter((file) => network.test(read(file)))).toEqual([]);
+  });
+});
+
+describe('the workflows', () => {
+  const ci = read('.github', 'workflows', 'ci.yml');
+  const release = read('.github', 'workflows', 'release.yml');
+
+  it("run on GitHub's runners only", () => {
+    const runners = [...`${ci}\n${release}`.matchAll(/runs-on: (\S+)/g)].map((m) => m[1]);
+    expect(runners.length).toBeGreaterThan(0);
+    expect(runners.filter((runner) => runner !== 'ubuntu-latest' && runner !== 'macos-15')).toEqual([]);
+  });
+
+  it('check every pull request: build, lint, the three unit suites and both Capacitors on both platforms', () => {
+    expect(ci).toMatch(/^on:\n {2}push:\n {4}branches:\n {6}- main\n {2}pull_request:\n/m);
+    for (const script of ['build', 'lint', 'test:android', 'test:ios', 'verify'])
+      expect(ci).toContain(`npm run ${script}\n`);
+    expect(ci).toContain('npm test\n');
+    expect(ci).toContain("capacitor: ['7', '8']");
+    expect(ci).toContain('--platforms android\n');
+    expect(ci).toMatch(/- capacitor: '7'\n\s+xcode: \S+\n\s+- capacitor: '8'\n/);
+    expect(ci).toContain('--platforms ios-spm,ios-cocoapods\n');
+  });
+
+  it('publish to npm only from a published GitHub release', () => {
+    expect(release).toMatch(/^on:\n {2}release:\n {4}types: \[published\]\n {2}workflow_dispatch:\n/m);
+    expect(ci).not.toContain('npm publish');
+    const jobs = release.slice(release.indexOf('\njobs:')).split(/\n {2}(?=[\w-]+:\n)/);
+    const publishing = jobs.filter((job) => /npm publish(?! --dry-run)/.test(job));
+    expect(publishing).toHaveLength(1);
+    expect(publishing[0]).toContain("if: github.event_name == 'release' && github.event.action == 'published'");
+    const withToken = jobs.filter((job) => job.includes('id-token: write'));
+    expect(withToken).toEqual(publishing);
+  });
+});
