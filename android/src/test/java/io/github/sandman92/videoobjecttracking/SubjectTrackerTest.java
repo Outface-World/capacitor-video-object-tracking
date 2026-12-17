@@ -239,6 +239,81 @@ public class SubjectTrackerTest {
         assertArrayEquals(new byte[] { 35, 55 }, FrameSource.downscale(eight, 4, 1, 0, 0, 0, 4, 2, 2, 1));
     }
 
+    /** The average of each block's samples, read one at a time: what downscale must equal. */
+    private static byte[] averaged(java.nio.ByteBuffer y, int rowStride, int pixelStride, int highByte, int[] crop, int w, int h) {
+        int left = crop[0],
+            top = crop[1],
+            right = crop[2],
+            bottom = crop[3];
+        byte[] scaled = new byte[w * h];
+        float sx = (float) (right - left) / w,
+            sy = (float) (bottom - top) / h;
+        int stepX = Math.max(1, (int) sx),
+            stepY = Math.max(1, (int) sy);
+        for (int oy = 0; oy < h; oy++) for (int ox = 0; ox < w; ox++) {
+            int sum = 0,
+                n = 0;
+            for (int dy = 0; dy < stepY; dy++) for (int dx = 0; dx < stepX; dx++) {
+                int row = Math.min(top + (int) (oy * sy) + dy, bottom - 1) * rowStride;
+                int at = row + Math.min(left + (int) (ox * sx) + dx, right - 1) * pixelStride + highByte;
+                if (at < y.limit()) {
+                    sum += y.get(at) & 0xff;
+                    n++;
+                }
+            }
+            scaled[oy * w + ox] = (byte) (n == 0 ? 0 : sum / n);
+        }
+        return scaled;
+    }
+
+    @Test
+    public void aDecoderStallIsCountedInPollsSoAFrozenProcessIsNotOne() {
+        // Ten seconds of polls with nothing taken or given is a stall.
+        FrameSource.Stall idle = new FrameSource.Stall(0);
+        long now = 0;
+        for (; now <= FrameSource.STALL_MS; now += 10) assertFalse("at " + now, idle.poll(now));
+        assertTrue(idle.poll(now));
+
+        // A buffer taken or given starts the count again.
+        idle.progressed();
+        assertFalse(idle.poll(now + 10));
+
+        // A process frozen for an hour between two polls has not stalled, however long it was.
+        FrameSource.Stall frozen = new FrameSource.Stall(0);
+        assertFalse(frozen.poll(5_000));
+        assertFalse(frozen.poll(5_000 + 3_600_000));
+        // The decoder still gets its ten seconds of polls after the thaw.
+        long thawed = 5_000 + 3_600_000;
+        for (long at = 10; at <= FrameSource.STALL_MS - 2 * FrameSource.Stall.POLL_MS; at += 10) assertFalse(frozen.poll(thawed + at));
+        assertTrue(frozen.poll(thawed + FrameSource.STALL_MS + 10));
+    }
+
+    @Test
+    public void downscaleAveragesEachBlockOfACroppedPaddedPlane() {
+        java.util.Random random = new java.util.Random(7);
+        // A cropped 8-bit plane, a 16-bit one, one scaled by a fraction, and one whose buffer ends before its last row does.
+        int[][] cases = {
+            // rowStride, pixelStride, highByte, left, top, right, bottom, w, h, bytes short of full
+            { 70, 1, 0, 3, 2, 63, 38, 20, 12, 0 },
+            { 140, 2, 1, 0, 0, 64, 36, 16, 9, 0 },
+            { 64, 1, 0, 0, 0, 50, 31, 20, 12, 0 },
+            { 64, 1, 0, 0, 0, 64, 36, 16, 9, 40 },
+            { 64, 1, 0, 0, 0, 16, 9, 16, 9, 0 }
+        };
+        for (int[] c : cases) {
+            byte[] bytes = new byte[c[0] * c[6] - c[9]];
+            random.nextBytes(bytes);
+            java.nio.ByteBuffer direct = java.nio.ByteBuffer.allocateDirect(bytes.length);
+            direct.put(bytes).rewind();
+            int[] crop = { c[3], c[4], c[5], c[6] };
+            assertArrayEquals(
+                averaged(direct, c[0], c[1], c[2], crop, c[7], c[8]),
+                FrameSource.downscale(direct, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8])
+            );
+            assertEquals("the caller's buffer is left where it was", 0, direct.position());
+        }
+    }
+
     @Test
     public void medianOfTheFirstN() {
         assertEquals(2f, SubjectTracker.median(new float[] { 3, 1, 2, 100 }, 3), 0);

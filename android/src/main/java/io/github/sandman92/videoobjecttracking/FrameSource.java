@@ -8,6 +8,7 @@ import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
+import android.os.SystemClock;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.PriorityQueue;
@@ -30,6 +31,35 @@ final class FrameSource implements FrameReader {
 
     /** Past this long without the decoder taking or giving a buffer, give up on it. */
     static final long STALL_MS = 10_000;
+
+    /**
+     * How long the decoder has gone without taking or giving a buffer, counted
+     * in polls. A gap between two polls counts for {@link #POLL_MS} at most:
+     * the system can freeze a process in the background for minutes, and that
+     * is not the decoder stalling.
+     */
+    static final class Stall {
+
+        static final long POLL_MS = 100;
+
+        private long idleMs = 0;
+        private long polledAt;
+
+        Stall(long nowMs) {
+            polledAt = nowMs;
+        }
+
+        void progressed() {
+            idleMs = 0;
+        }
+
+        /** Whether the decoder has stalled, as of a poll at {@code nowMs}. */
+        boolean poll(long nowMs) {
+            idleMs += Math.max(0, Math.min(POLL_MS, nowMs - polledAt));
+            polledAt = nowMs;
+            return idleMs > STALL_MS;
+        }
+    }
 
     private final MediaExtractor extractor = new MediaExtractor();
     /** Whether the decoder has been fed since it started, so needs a flush before the next range. */
@@ -126,16 +156,17 @@ final class FrameSource implements FrameReader {
             long[] last = { Long.MIN_VALUE };
             boolean inputDone = false;
             // Reordered frames can arrive up to a GOP late, so read on a little past the end.
-            long feedUntil = toUs + 1_000_000;
+            // An open-ended range has toUs at Long.MAX_VALUE.
+            long feedUntil = toUs > Long.MAX_VALUE - 1_000_000 ? Long.MAX_VALUE : toUs + 1_000_000;
             int pastEnd = 0;
-            long lastProgress = System.currentTimeMillis();
+            Stall stall = new Stall(SystemClock.uptimeMillis());
             while (true) {
                 if (Thread.interrupted()) throw new InterruptedException();
-                if (System.currentTimeMillis() - lastProgress > STALL_MS) throw new Unreadable("decoder stalled");
+                if (stall.poll(SystemClock.uptimeMillis())) throw new Unreadable("decoder stalled");
                 if (!inputDone) {
                     int in = codec.dequeueInputBuffer(5_000);
                     if (in >= 0) {
-                        lastProgress = System.currentTimeMillis();
+                        stall.progressed();
                         ByteBuffer buffer = codec.getInputBuffer(in);
                         int size = buffer == null ? -1 : extractor.readSampleData(buffer, 0);
                         long time = extractor.getSampleTime();
@@ -150,7 +181,7 @@ final class FrameSource implements FrameReader {
                 }
                 int out = codec.dequeueOutputBuffer(info, 5_000);
                 if (out < 0) continue;
-                lastProgress = System.currentTimeMillis();
+                stall.progressed();
                 boolean end = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
                 long time = info.presentationTimeUs;
                 if (info.size > 0 && time >= fromUs && time <= toUs) {
@@ -231,18 +262,31 @@ final class FrameSource implements FrameReader {
         int stepX = Math.max(1, (int) sx);
         int stepY = Math.max(1, (int) sy);
         int limit = y.limit();
+        // Each source row is copied out whole: a get per sample on a direct buffer costs more than the averaging.
+        int rowBytes = Math.max(0, (right - left - 1) * pixelStride + highByte + 1);
+        byte[][] rows = new byte[stepY][rowBytes];
+        int[] held = new int[stepY];
+        ByteBuffer plane = y.duplicate();
         for (int oy = 0; oy < h; oy++) {
             int y0 = top + (int) (oy * sy);
+            for (int dy = 0; dy < stepY; dy++) {
+                long base = (long) Math.min(y0 + dy, bottom - 1) * rowStride + (long) left * pixelStride;
+                held[dy] = base < 0 ? 0 : (int) Math.max(0, Math.min(rowBytes, limit - base));
+                if (held[dy] > 0) {
+                    plane.position((int) base);
+                    plane.get(rows[dy], 0, held[dy]);
+                }
+            }
             for (int ox = 0; ox < w; ox++) {
-                int x0 = left + (int) (ox * sx);
+                int x0 = (int) (ox * sx);
                 int sum = 0;
                 int n = 0;
                 for (int dy = 0; dy < stepY; dy++) {
-                    int row = Math.min(y0 + dy, bottom - 1) * rowStride;
+                    byte[] row = rows[dy];
                     for (int dx = 0; dx < stepX; dx++) {
-                        int at = row + Math.min(x0 + dx, right - 1) * pixelStride + highByte;
-                        if (at < limit) {
-                            sum += y.get(at) & 0xff;
+                        int at = Math.min(x0 + dx, right - left - 1) * pixelStride + highByte;
+                        if (at < held[dy]) {
+                            sum += row[at] & 0xff;
                             n++;
                         }
                     }
