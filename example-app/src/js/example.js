@@ -175,6 +175,8 @@ for (const input of document.querySelectorAll('input[name="mode"]'))
 
 $('track').addEventListener('click', async () => {
   video.pause();
+  // The last track's path is kept until it is released.
+  release();
   const started = performance.now();
   try {
     const { jobId } = await VideoObjectTracking.track({
@@ -217,15 +219,20 @@ VideoObjectTracking.addListener('trackRows', (event) => {
 
 /** Shows a job's state, from a `trackProgress` event or from `getJob()`. */
 async function settle({ state, progress, failure, path }) {
+  const settling = job;
   const ended = !busy();
-  job.state = state;
+  settling.state = state;
   $('progress').value = progress;
   $('state').textContent = state === 'running' ? `${Math.round(progress * 100)} %` : state;
   if (state === 'done') {
     // The finished path, whole, in place of the batches that streamed in.
-    const rows = (path ?? (await VideoObjectTracking.getJob({ jobId: job.id })).path)?.rows;
-    if (rows) job.rows = rows;
-    if (!ended) say(`Tracked in ${((performance.now() - job.started) / 1000).toFixed(1)} s (${job.rows.length} rows).`);
+    const rows = (path ?? (await VideoObjectTracking.getJob({ jobId: settling.id })).path)?.rows;
+    // A touch on the frame meanwhile released this job.
+    if (job !== settling) return;
+    if (rows) settling.rows = rows;
+    if (!ended) {
+      say(`Tracked in ${((performance.now() - settling.started) / 1000).toFixed(1)} s (${settling.rows.length} rows).`);
+    }
   } else if (state === 'failed') {
     say(failure?.message ?? 'The track failed.', true);
   } else if (state === 'cancelled') {
