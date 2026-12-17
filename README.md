@@ -64,7 +64,7 @@ await VideoObjectTracking.cancel({ jobId });
 - **Confidence** is the tracker's own score scaled to 0–1: how closely the picture under the box or points matches the frame before. It compares rows of this plugin with each other and nothing else. It is 1 on the start frame and 0 on a `lost` row.
 - **Jobs** run one at a time, in the order they were asked for. A job is `queued`, `running`, `done`, `failed` or `cancelled`; `getJob()` answers `unknown` for an id the plugin does not hold. A finished path is kept until the app calls `cancel()` for its job.
 - **Nothing to follow.** A box or point on flat colour or on one straight edge fails the job with the reason `nothing-to-follow`, decided from the start frame alone, also while the job is queued behind another.
-- **In the background.** On Android a job is WorkManager work: it carries on with the app in the background and outlives the app's process, and a job the system stops starts again from the start frame, up to three runs in all. A track over more than 60 s of footage runs as a foreground service with a notification, whose title is the `notificationTitle` option. On iOS jobs are held in memory: a job running when the app goes to the background is stopped and starts again from the start frame when the app returns, and jobs end with the process. A job is never `done` with part of a path.
+- **In the background.** On Android a job is WorkManager work: it carries on with the app in the background and outlives the app's process, and a job the system stops starts again from the start frame, up to three runs in all. After the app's process ends, the system can hold the new process until the app is opened again; the job carries on then. A track over more than 60 s of footage runs as a foreground service with a notification, whose title is the `notificationTitle` option. On iOS jobs are held in memory: a job running when the app goes to the background is stopped and starts again from the start frame when the app returns, and jobs end with the process. A job is never `done` with part of a path.
 - **Streaming.** With `stream: true` the job sends `trackRows` events as it goes. A job that starts again sends its rows again with the next `run` number: drop the rows of earlier runs.
 
 ## Android permissions
@@ -87,12 +87,12 @@ WorkManager, which runs the jobs, declares permissions in its own manifest: `WAK
 
 ## Measurements
 
-How long one track took over 30 s of the example app's generated 1080p clip (1920 × 1080, 30 frames a second, 900 rows), started from the first frame. These are measurements, not targets. An emulator or a simulator runs on the host computer's processor and says little about a phone.
+How long one track took over 30 s of the example app's generated 1080p clip (1920 × 1080, 30 frames a second, 900 rows), started from the first frame. These are measurements, not targets. An emulator or a simulator runs on the host computer's processor and says little about a phone. A debug build on iOS is far slower than a release build: the same box took 47.7 s and the same three points 19.6 s.
 
 | Device | Box | Three points |
 |---|---|---|
-| Android emulator | not measured | not measured |
-| iOS simulator | not measured | not measured |
+| Android emulator: Android 16 (API 36), arm64, on an Apple M6 Mac; debug build | 86.0 s | 62.8 s |
+| iOS simulator: iPhone 18 Pro, iOS 27.0, on the same Mac; release build | 2.1 s | 2.0 s |
 | Android phone | not measured | not measured |
 | iPhone | not measured | not measured |
 

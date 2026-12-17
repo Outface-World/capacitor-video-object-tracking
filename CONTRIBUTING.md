@@ -71,7 +71,9 @@ npx cap run android   # or: npx cap run ios
 
 The README's Measurements table is filled from the example app: use the generated clip, start a
 track with a box and then with three points, and write down the time the app shows. Name the
-device and the OS version. A row nobody has measured says `not measured`.
+device, the OS version and the build. Measure a release build where the device runs one
+(`npx cap run ios --configuration Release`): a debug build on iOS is many times slower. A row
+nobody has measured says `not measured`.
 
 ## The workflows
 
