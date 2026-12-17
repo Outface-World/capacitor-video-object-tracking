@@ -68,6 +68,12 @@ describe('the native code', () => {
       /\bjava\.net\.(?!URI\b)|\bjavax\.net\b|HttpURLConnection|okhttp|\bURLSession\b|NSURLConnection|\bimport Network\b|CFNetwork|WebSocket/;
     expect(files.filter((file) => network.test(read(file)))).toEqual([]);
   });
+
+  it('puts no constraint, so no network condition, on its WorkManager jobs', () => {
+    const files = sources('android/src/main', '.java');
+    expect(files.some((file) => /OneTimeWorkRequest/.test(read(file)))).toBe(true);
+    expect(files.filter((file) => /\bConstraints\b|setConstraints|NetworkType/.test(read(file)))).toEqual([]);
+  });
 });
 
 describe('the workflows', () => {
