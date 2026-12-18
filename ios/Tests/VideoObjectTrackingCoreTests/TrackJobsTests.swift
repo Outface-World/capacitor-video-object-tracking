@@ -214,6 +214,21 @@ final class TrackJobsTests: XCTestCase {
         XCTAssertNil(jobs.job(id)["path"])
     }
 
+    func testATrackFromADetectionReportsItsLabelUntilItIsReleased() throws {
+        clips["a"] = { Clip(30) }
+        let detected = try TrackRequest(["video": "a", "startTimeMs": 0, "subject": [
+            "label": "chair", "confidence": 0.8, "box": ["x": 0.3, "y": 0.3, "width": 0.4, "height": 0.4]
+        ]]) { _ in nil }
+        let id = jobs.add(detected)
+        XCTAssertEqual(jobs.job(id)["label"] as? String, "chair")
+        wait(id, toBe: "done")
+        XCTAssertEqual(jobs.job(id)["label"] as? String, "chair")
+        jobs.cancel(id)
+        XCTAssertNil(jobs.job(id)["label"])
+        let drawn = jobs.add(try request("a", startTimeMs: 0))
+        XCTAssertNil(jobs.job(drawn)["label"])
+    }
+
     func testNothingToFollowFailsTheTrackAndSaysWhichPoint() throws {
         let flat = Clip(60)
         flat.repaint { $0 = [UInt8](repeating: 100, count: $0.count) }

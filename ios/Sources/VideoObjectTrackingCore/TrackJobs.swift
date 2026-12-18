@@ -103,8 +103,10 @@ public final class TrackJobs {
         let job = jobs[id]
         let state = job?.state
         let progress = job?.progress ?? 0
+        let label = job?.request.label
         lock.unlock()
         var result: [String: Any] = ["jobId": id, "state": state?.name ?? "unknown", "progress": 0.0]
+        if let label = label { result["label"] = label }
         switch state {
         case .running:
             result["progress"] = progress
