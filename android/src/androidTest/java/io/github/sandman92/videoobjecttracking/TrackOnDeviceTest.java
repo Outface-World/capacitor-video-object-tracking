@@ -26,7 +26,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
@@ -62,16 +69,25 @@ public class TrackOnDeviceTest {
         public void progress(double done) {}
     };
 
-    /** A job's rows arrived, on its worker's thread. */
+    /**
+     * A batch of a job's rows arrived: {@code soFar} rows of run {@code run} by now. Called on the
+     * worker's thread with {@link TrackEvents#ORDER} held, so the test's own thread must not read
+     * or change a job while one of these waits for it.
+     */
     private interface OnRows {
-        void rows(String id) throws Exception;
+        void rows(String id, int run, int soFar) throws Exception;
     }
 
-    /** What the jobs sent, in order: {@code id state} and {@code id rows run direction count}. */
-    private final List<String> events = Collections.synchronizedList(new ArrayList<>());
-    /** Every {@code trackProgress} event, in order: {@code id state}. */
-    private final List<String> states = Collections.synchronizedList(new ArrayList<>());
+    /** What the jobs sent, in order: {@code id state} and {@code id rows run direction}. */
+    private final List<String> sent = Collections.synchronizedList(new ArrayList<>());
     private final List<String> streamed = Collections.synchronizedList(new ArrayList<>());
+    private final Map<String, Integer> rowsSoFar = new ConcurrentHashMap<>();
+    /** Thrown by {@link #onRows} on a worker's thread, where the worker would take it for its own failure. */
+    private final AtomicReference<Throwable> sinkError = new AtomicReference<>();
+    /** A worker waits in {@link #heldUntilTheSystemStops}. */
+    private final Semaphore atHold = new Semaphore(0);
+    /** Every job the test asked for. */
+    private final List<String> asked = Collections.synchronizedList(new ArrayList<>());
     private volatile OnRows onRows;
     private TrackJobs jobs;
 
@@ -94,36 +110,54 @@ public class TrackOnDeviceTest {
         File[] left = folder().listFiles();
         if (left != null) for (File file : left) assertTrue(file.delete());
         TrackWorker.foregroundAfterSeconds = 60;
+        TestVideos.reset();
         jobs = new TrackJobs(context());
         TrackEvents.listen(
             new TrackEvents.Sink() {
                 @Override
                 public void progress(String id, String state, double progress, String failureJson) {
-                    String event = id + " " + state;
-                    states.add(event);
-                    if (!"running".equals(state) || !events.contains(event)) events.add(event);
+                    sent.add(id + " " + state);
                 }
 
                 @Override
                 public void rows(String id, int run, boolean forward, String rowsJson, double reachedMs) {
-                    events.add(id + " rows " + run + " " + (forward ? "forward" : "backward"));
+                    sent.add(id + " rows " + run + " " + (forward ? "forward" : "backward"));
                     streamed.add(rowsJson);
                     OnRows then = onRows;
                     try {
-                        if (then != null) then.rows(id);
-                    } catch (Exception error) {
-                        throw new AssertionError(error);
+                        int soFar = rowsSoFar.merge(id + " " + run, new JSONArray(rowsJson).length(), Integer::sum);
+                        if (then != null) then.rows(id, run, soFar);
+                    } catch (Throwable error) {
+                        sinkError.compareAndSet(null, error);
                     }
                 }
             }
         );
     }
 
+    /**
+     * Ends every job the test asked for and waits for its worker to return, so no worker of this
+     * test is still at a frame when the next test clears the jobs' folder.
+     */
     @After
-    public void stopListening() throws Exception {
+    public void endTheJobs() throws Exception {
+        onRows = null;
+        TestVideos.reset();
+        for (String id : new ArrayList<>(asked)) jobs.cancel(id);
+        long until = System.currentTimeMillis() + 60_000;
+        for (String id : new ArrayList<>(asked)) {
+            while (!finished(workState(id)) && System.currentTimeMillis() < until) Thread.sleep(50);
+            assertTrue("the worker of " + id + " has returned", finished(workState(id)));
+        }
         TrackEvents.listen(null);
         TrackWorker.foregroundAfterSeconds = 60;
+        jobs.close();
         WorkManager.getInstance(context()).cancelUniqueWork(TrackJobs.CHAIN).getResult().get();
+        if (sinkError.get() != null) throw new AssertionError(sinkError.get());
+    }
+
+    private static boolean finished(WorkInfo.State state) {
+        return state == null || state.isFinished();
     }
 
     private static float[] box(KnownMotion scene, int start) {
@@ -288,32 +322,79 @@ public class TrackOnDeviceTest {
     }
 
     private String add(JSONObject options) throws Exception {
-        return jobs.add(TrackRequest.parse(options, (video) -> VideoFile.durationMs(context(), video)));
+        return add(options, TrackEvents.PROCESS);
+    }
+
+    /** Asks for a track as the process named {@code process} took the request. */
+    private String add(JSONObject options, String process) throws Exception {
+        String id = jobs.add(TrackRequest.parse(options, (video) -> VideoFile.durationMs(context(), video)), process);
+        asked.add(id);
+        return id;
     }
 
     private String state(String id) throws Exception {
         return jobs.job(id).getString("state");
     }
 
+    /** Waits for what the plugin's files or WorkManager's record come to say: a worker records on its own thread. */
     private void waitFor(String id, String state) throws Exception {
         long until = System.currentTimeMillis() + 120_000;
         while (!state.equals(state(id)) && System.currentTimeMillis() < until) Thread.sleep(50);
         assertEquals(state, state(id));
     }
 
+    /** WorkManager's record of the job, or null once it has dropped it. */
+    private static WorkInfo work(String id) throws Exception {
+        List<WorkInfo> infos = WorkManager.getInstance(context())
+            .getWorkInfosByTag("video-object-tracking-job:" + id)
+            .get();
+        return infos.isEmpty() ? null : infos.get(0);
+    }
+
+    private static WorkInfo.State workState(String id) throws Exception {
+        WorkInfo work = work(id);
+        return work == null ? null : work.getState();
+    }
+
+    /** Whether WorkManager's record says run {@code run} of the job is the one running. */
+    private static boolean runs(String id, int run) throws Exception {
+        WorkInfo work = work(id);
+        return work != null && work.getState() == WorkInfo.State.RUNNING && work.getRunAttemptCount() == run;
+    }
+
+    /** Waits for WorkManager's own record of the job, which it writes after the worker has returned or been stopped. */
+    private static void waitForWork(String id, WorkInfo.State state) throws Exception {
+        long until = System.currentTimeMillis() + 120_000;
+        while (workState(id) != state && System.currentTimeMillis() < until) Thread.sleep(50);
+        assertEquals(state, workState(id));
+    }
+
     private static File folder() {
         return new File(context().getNoBackupFilesDir(), TrackWorker.FOLDER);
+    }
+
+    /** Everything the job sent, in order, without its id. */
+    private List<String> sentOf(String id) {
+        List<String> mine = new ArrayList<>();
+        for (String event : new ArrayList<>(sent)) if (event.startsWith(id)) mine.add(event.substring(id.length() + 1));
+        return mine;
     }
 
     /** The job's {@code trackProgress} states in the order they were sent, a run of the same state as one. */
     private List<String> statesOf(String id) {
         List<String> mine = new ArrayList<>();
-        for (String event : new ArrayList<>(states)) {
-            if (!event.startsWith(id)) continue;
-            String state = event.substring(id.length() + 1);
-            if (mine.isEmpty() || !mine.get(mine.size() - 1).equals(state)) mine.add(state);
+        for (String event : sentOf(id)) {
+            if (event.startsWith("rows ")) continue;
+            if (mine.isEmpty() || !mine.get(mine.size() - 1).equals(event)) mine.add(event);
         }
         return mine;
+    }
+
+    /** How many batches of rows run {@code run} of the job sent. */
+    private int batchesOf(String id, int run) {
+        int batches = 0;
+        for (String event : sentOf(id)) if (event.startsWith("rows " + run + " ")) batches++;
+        return batches;
     }
 
     /** Runs {@code command} as the shell user and returns what it printed. */
@@ -356,8 +437,7 @@ public class TrackOnDeviceTest {
         }
 
         // Queued, running, forward rows, then backward rows, then done.
-        List<String> mine = new ArrayList<>();
-        for (String event : new ArrayList<>(events)) if (event.startsWith(id)) mine.add(event.substring(id.length() + 1));
+        List<String> mine = sentOf(id);
         assertEquals("queued", mine.get(0));
         assertEquals("running", mine.get(1));
         assertEquals("done", mine.get(mine.size() - 1));
@@ -395,8 +475,8 @@ public class TrackOnDeviceTest {
         assertEquals("cancelled", state(first));
         assertFalse(files(first).contains(".json"));
         assertFalse(files(first).contains(".json.part"));
-        assertTrue(events.contains(first + " cancelled"));
-        assertFalse(events.contains(first + " done"));
+        assertTrue(sentOf(first).contains("cancelled"));
+        assertFalse(sentOf(first).contains("done"));
 
         jobs.cancel(first);
         assertEquals("unknown", state(first));
@@ -452,6 +532,8 @@ public class TrackOnDeviceTest {
         String last = add(request(landscape, 1000, false));
         waitFor(last, "done");
         jobs.cancel(last);
+        // WorkManager prunes only what its own record says has finished, and writes that after the worker returns.
+        waitForWork(last, WorkInfo.State.SUCCEEDED);
 
         WorkManager.getInstance(context()).pruneWork().getResult().get();
         assertTrue(WorkManager.getInstance(context()).getWorkInfosByTag(TrackJobs.CHAIN).get().isEmpty());
@@ -477,7 +559,7 @@ public class TrackOnDeviceTest {
     public void nothingOfAJobIsSentAfterCancelled() throws Exception {
         AtomicBoolean once = new AtomicBoolean();
         // Cancel from the worker's own thread between two frames, with its next progress event due.
-        onRows = (id) -> {
+        onRows = (id, run, soFar) -> {
             if (!once.compareAndSet(false, true)) return;
             Thread.sleep(300);
             jobs.cancel(id);
@@ -490,28 +572,20 @@ public class TrackOnDeviceTest {
 
         List<String> mine = statesOf(id);
         assertEquals(mine.toString(), "cancelled", mine.get(mine.size() - 1));
-        int rowsBefore = 0;
-        boolean over = false;
-        for (String event : new ArrayList<>(events)) {
-            if (event.equals(id + " cancelled")) over = true;
-            else if (event.startsWith(id + " rows")) {
-                assertFalse("rows after cancelled", over);
-                rowsBefore++;
-            }
-        }
-        assertEquals("the batch the cancel came in", 1, rowsBefore);
+        List<String> all = sentOf(id);
+        assertEquals("nothing after cancelled: " + all, "cancelled", all.get(all.size() - 1));
+        assertEquals("the batch the cancel came in", 1, batchesOf(id, 1));
         assertEquals("cancelled", state(id));
     }
 
     /**
-     * Has JobScheduler stop the running job's worker as it does a job that runs too long. A stop
-     * reaches only a run JobScheduler has started its own job for, which it does late for a run
-     * that follows a stop, so that job is started by hand first.
+     * Has JobScheduler stop the job's running worker once, as it does a job that runs too long.
+     * Reads WorkManager's record only: a held worker holds {@link TrackEvents#ORDER}. Follows the
+     * run it counts: WorkManager starts the next run at once when its wait is already over.
      */
-    private boolean stoppedBySystem(String id) throws Exception {
-        long until = System.currentTimeMillis() + 60_000;
-        while (!"running".equals(state(id)) && System.currentTimeMillis() < until) Thread.sleep(50);
-        assertEquals("running", state(id));
+    private static void stopBySystem(String id) throws Exception {
+        waitForWork(id, WorkInfo.State.RUNNING);
+        int run = work(id).getRunAttemptCount();
         JobScheduler scheduler = context().getSystemService(JobScheduler.class);
         // WorkManager schedules in its own namespace from Android 14, and in none before.
         String namespace = "";
@@ -520,42 +594,192 @@ public class TrackOnDeviceTest {
             namespace = "-n androidx.work.systemjobscheduler ";
         }
         String app = context().getPackageName();
-        until = System.currentTimeMillis() + 30_000;
-        while ("running".equals(state(id)) && System.currentTimeMillis() < until) {
-            for (JobInfo job : scheduler.getAllPendingJobs()) shell("cmd jobscheduler run -f " + namespace + app + " " + job.getId());
+        long until = System.currentTimeMillis() + 90_000;
+        long started = 0;
+        while (runs(id, run) && System.currentTimeMillis() < until) {
+            // A stop reaches only a run JobScheduler has started its own job for, which it does late for a
+            // run that follows a stop. Started by hand, with the count reset first: JobScheduler starts 20
+            // jobs of an app a minute, by hand included.
+            if (System.currentTimeMillis() - started > 10_000) {
+                shell("cmd jobscheduler reset-execution-quota " + app);
+                for (JobInfo job : scheduler.getAllPendingJobs()) shell("cmd jobscheduler run -f " + namespace + app + " " + job.getId());
+                started = System.currentTimeMillis();
+            }
             shell("cmd jobscheduler timeout " + namespace + app);
-            Thread.sleep(250);
+            for (int i = 0; i < 10 && runs(id, run); i++) Thread.sleep(50);
         }
-        return !"running".equals(state(id));
+        assertFalse("the system stopped run " + run, runs(id, run));
+    }
+
+    /**
+     * For {@link #onRows}: keeps run {@code run} of the job where it is, between two frames,
+     * until the system has stopped it, and says whether it did. What the caller reads next is
+     * what the plugin answers between a stop and the stopped worker's next frame.
+     */
+    private boolean heldUntilTheSystemStops(String id, int run) throws Exception {
+        atHold.release();
+        long until = System.currentTimeMillis() + 120_000;
+        while (runs(id, run) && System.currentTimeMillis() < until) Thread.sleep(20);
+        return !runs(id, run);
+    }
+
+    /** Stops the run a worker waits in {@link #heldUntilTheSystemStops} for. */
+    private void stopTheHeldRun(String id) throws Exception {
+        assertTrue("a run reached its rows", atHold.tryAcquire(90, TimeUnit.SECONDS));
+        stopBySystem(id);
     }
 
     @Test
     public void aTrackTheSystemStopsThreeTimesFailsAndStaysFailed() throws Exception {
+        // What getJob() answers between each stop and the stopped worker's next frame.
+        List<String> betweenStopAndRecord = Collections.synchronizedList(new ArrayList<>());
+        AtomicBoolean armed = new AtomicBoolean();
+        onRows = (id, run, soFar) -> {
+            // Once in each run, at the first rows after both tracks are asked for.
+            if (!armed.get() || betweenStopAndRecord.size() >= run) return;
+            betweenStopAndRecord.add(heldUntilTheSystemStops(id, run) ? state(id) : "not stopped");
+        };
         String id = add(request(longClip, 0, true));
-        for (int stop = 1; stop <= TrackWorker.MAX_ATTEMPTS; stop++) {
-            assertTrue("stop " + stop, stoppedBySystem(id));
-            if (stop < TrackWorker.MAX_ATTEMPTS) assertEquals("queued", state(id));
-        }
-        assertEquals("failed", state(id));
+        String behind = add(request(landscape, 1000, false));
+        armed.set(true);
+        for (int stop = 1; stop <= TrackWorker.MAX_ATTEMPTS; stop++) stopTheHeldRun(id);
+        // The worker records the third stop at its next frame, not when WorkManager's record changes.
+        waitFor(id, "failed");
+        assertEquals(Arrays.asList("queued", "queued"), betweenStopAndRecord.subList(0, 2));
+        assertTrue(betweenStopAndRecord.toString(), Arrays.asList("queued", "failed").contains(betweenStopAndRecord.get(2)));
         JSONObject failure = jobs.job(id).getJSONObject("failure");
         assertEquals("failed", failure.getString("reason"));
         assertEquals("The system stopped the track 3 times", failure.getString("message"));
 
         // WorkManager starts a stopped worker once more whatever it returned: that run finds the job failed.
-        long until = System.currentTimeMillis() + 90_000;
-        while (workState(id) != WorkInfo.State.SUCCEEDED && System.currentTimeMillis() < until) Thread.sleep(200);
-        assertEquals(WorkInfo.State.SUCCEEDED, workState(id));
+        waitForWork(id, WorkInfo.State.SUCCEEDED);
+        // The chain is not held: the track asked for behind it runs.
+        waitFor(behind, "done");
         assertEquals("failed", state(id));
         assertEquals(Arrays.asList("queued", "running", "queued", "running", "queued", "running", "failed"), statesOf(id));
-        for (String event : new ArrayList<>(events)) assertFalse(event, event.startsWith(id + " rows 4"));
+        assertEquals(sentOf(id).toString(), 0, batchesOf(id, 4));
         assertFalse(files(id).contains(".json"));
     }
 
-    private static WorkInfo.State workState(String id) throws Exception {
-        List<WorkInfo> infos = WorkManager.getInstance(context())
-            .getWorkInfosByTag("video-object-tracking-job:" + id)
-            .get();
-        return infos.isEmpty() ? null : infos.get(0).getState();
+    @Test
+    public void aCancelBetweenASystemStopAndTheWorkersRecordLeavesTheJobCancelled() throws Exception {
+        AtomicBoolean once = new AtomicBoolean();
+        AtomicReference<String> beforeTheCancel = new AtomicReference<>("not stopped");
+        onRows = (id, run, soFar) -> {
+            if (!once.compareAndSet(false, true) || !heldUntilTheSystemStops(id, run)) return;
+            beforeTheCancel.set(state(id));
+            jobs.cancel(id);
+        };
+        String id = add(request(longClip, 0, true));
+        stopTheHeldRun(id);
+        waitFor(id, "cancelled");
+        assertEquals("queued", beforeTheCancel.get());
+        // Runs once WorkManager has started the stopped worker again and it has returned.
+        String next = add(request(landscape, 1000, false));
+        waitFor(next, "done");
+
+        assertEquals("cancelled", state(id));
+        assertEquals(Arrays.asList("queued", "running", "cancelled"), statesOf(id));
+        List<String> all = sentOf(id);
+        assertEquals("nothing after cancelled: " + all, "cancelled", all.get(all.size() - 1));
+        assertEquals(all.toString(), 0, batchesOf(id, 2));
+        assertTrue(files(id).toString(), Collections.singletonList(".end").equals(files(id)));
+    }
+
+    @Test
+    public void aTrackTheSystemStopsAsItEndsIsDoneWithItsWholePath() throws Exception {
+        AtomicReference<String> beforeThePath = new AtomicReference<>("not stopped");
+        onRows = (id, run, soFar) -> {
+            // The last rows of a track that also goes back are handed over after its last check for a stop.
+            if (soFar < LANDSCAPE.frames) return;
+            if (heldUntilTheSystemStops(id, run)) beforeThePath.set(state(id));
+        };
+        // From frame 15 of 90: 75 rows forwards, then 15 backwards, the last 5 on their own.
+        String id = add(request(landscape, 500, true));
+        stopTheHeldRun(id);
+        waitFor(id, "done");
+        assertEquals("queued", beforeThePath.get());
+        assertEquals(LANDSCAPE.frames, jobs.job(id).getJSONObject("path").getJSONArray("rows").length());
+
+        // WorkManager drops the stopped run's result and starts the worker again: that run finds the path.
+        waitForWork(id, WorkInfo.State.SUCCEEDED);
+        assertEquals("done", state(id));
+        assertEquals(Arrays.asList("queued", "running", "done"), statesOf(id));
+        assertEquals(sentOf(id).toString(), 0, batchesOf(id, 2));
+        int rows = 0;
+        for (String batch : new ArrayList<>(streamed)) rows += new JSONArray(batch).length();
+        assertEquals("each row is sent once", LANDSCAPE.frames, rows);
+    }
+
+    /** The test app's own provider, serving {@code file}: a {@code content://} video the test can keep closed. */
+    private JSONObject contentRequest(File file, long startTimeMs, boolean stream) throws Exception {
+        TestVideos.file = file;
+        return request(file, startTimeMs, stream).put("video", TestVideos.uri(context()));
+    }
+
+    @Test
+    public void aRunStartedWhileTheStoppedOneIsStillAtAFrameSpeaksAlone() throws Exception {
+        // Run 1 is kept opening its video, as with a provider slow to answer.
+        TestVideos.hold("TrackWorker", 1);
+        String id = add(contentRequest(longClip, 0, true));
+        assertTrue("run 1 opens its video", TestVideos.waiting.tryAcquire(60, TimeUnit.SECONDS));
+        stopBySystem(id);
+        // WorkManager starts run 2 after its wait, with run 1 still where it was.
+        long until = System.currentTimeMillis() + 90_000;
+        while (batchesOf(id, 2) < 3 && System.currentTimeMillis() < until) Thread.sleep(50);
+        assertTrue("run 2 sends rows", batchesOf(id, 2) >= 3);
+        TestVideos.release();
+        waitFor(id, "done");
+        waitForWork(id, WorkInfo.State.SUCCEEDED);
+
+        // Run 1 said nothing once run 2 had begun: no `queued` among run 2's events.
+        assertEquals(Arrays.asList("queued", "running", "done"), statesOf(id));
+        assertEquals(0, batchesOf(id, 1));
+        int rows = 0;
+        for (String batch : new ArrayList<>(streamed)) rows += new JSONArray(batch).length();
+        assertEquals("the path holds the rows of run 2", jobs.job(id).getJSONObject("path").getJSONArray("rows").length(), rows);
+    }
+
+    @Test
+    public void aStartAfterTheLastRunWasStoppedAndIsStillAtAFrameFailsTheJob() throws Exception {
+        // Run 3 is kept opening its video.
+        TestVideos.hold("TrackWorker", TrackWorker.MAX_ATTEMPTS);
+        String id = add(contentRequest(longClip, 0, true));
+        String behind = add(request(landscape, 1000, false));
+        for (int stop = 1; stop < TrackWorker.MAX_ATTEMPTS; stop++) stopBySystem(id);
+        assertTrue("run 3 opens its video", TestVideos.waiting.tryAcquire(90, TimeUnit.SECONDS));
+        stopBySystem(id);
+        // Run 3 cannot say it was stopped. The start WorkManager makes next says it.
+        waitFor(id, "failed");
+        assertEquals("The system stopped the track 3 times", jobs.job(id).getJSONObject("failure").getString("message"));
+        waitForWork(id, WorkInfo.State.SUCCEEDED);
+        TestVideos.release();
+        // By now run 3 has reached its next check for a stop.
+        waitFor(behind, "done");
+
+        assertEquals("failed", state(id));
+        assertEquals(Arrays.asList("queued", "running", "queued", "running", "queued", "running", "failed"), statesOf(id));
+        assertEquals(sentOf(id).toString(), 0, batchesOf(id, 4));
+        assertFalse(files(id).contains(".json"));
+    }
+
+    @Test
+    public void aTrackCancelledWhileQueuedNeverRuns() throws Exception {
+        String first = add(request(longClip, 0, false));
+        waitFor(first, "running");
+        String second = add(request(landscape, 1000, true));
+        assertEquals("queued", state(second));
+        jobs.cancel(second);
+        assertEquals("cancelled", state(second));
+        String third = add(request(landscape, 1000, false));
+        jobs.cancel(first);
+        // The chain passes the cancelled job's worker, which returns at its turn.
+        waitFor(third, "done");
+        waitForWork(second, WorkInfo.State.SUCCEEDED);
+
+        assertEquals("cancelled", state(second));
+        assertEquals(Arrays.asList("queued", "cancelled"), sentOf(second));
+        assertTrue(files(second).toString(), Collections.singletonList(".end").equals(files(second)));
     }
 
     private static boolean foreground() {
@@ -599,13 +823,68 @@ public class TrackOnDeviceTest {
         TrackRequest request = TrackRequest.parse(request(landscape, 1000, false).put("video", refused), (video) -> 3000.0);
 
         String outlived = jobs.add(request, "the process before this one");
+        asked.add(outlived);
         waitFor(outlived, "unknown");
-        assertEquals(Arrays.asList("queued", "unknown"), statesOf(outlived));
+        assertEquals(Arrays.asList("queued", "unknown"), sentOf(outlived));
         assertFalse(jobs.job(outlived).has("failure"));
 
         // In the process that took the request, the same video fails the job.
         String here = jobs.add(request);
+        asked.add(here);
         waitFor(here, "failed");
         assertEquals("unreadable-video", jobs.job(here).getJSONObject("failure").getString("reason"));
+    }
+
+    @Test
+    public void aJobThatOutlivedItsProcessRunsAgain() throws Exception {
+        String byPath = add(request(landscape, 1000, false), "the process before this one");
+        waitFor(byPath, "done");
+        assertEquals(LANDSCAPE.frames, jobs.job(byPath).getJSONObject("path").getJSONArray("rows").length());
+        assertEquals(Arrays.asList("queued", "running", "done"), statesOf(byPath));
+
+        // A content URI its provider still opens for the app.
+        String byUri = add(contentRequest(landscape, 1000, false), "the process before this one");
+        waitFor(byUri, "done");
+        assertEquals(LANDSCAPE.frames, jobs.job(byUri).getJSONObject("path").getJSONArray("rows").length());
+        assertEquals(Arrays.asList("queued", "running", "done"), statesOf(byUri));
+    }
+
+    @Test
+    public void aProviderSlowToOpenHoldsUpNoCall() throws Exception {
+        // The provider keeps the worker's question about its access waiting, then refuses.
+        TestVideos.hold("VideoFile.accessEnded", 1);
+        TestVideos.refuses = true;
+        TestVideos.file = landscape;
+        TrackRequest request = TrackRequest.parse(
+            request(landscape, 1000, false).put("video", TestVideos.uri(context())),
+            (video) -> 3000.0
+        );
+        String id = jobs.add(request, "the process before this one");
+        asked.add(id);
+        assertTrue("the worker asks the provider", TestVideos.waiting.tryAcquire(60, TimeUnit.SECONDS));
+
+        // getJob(), track() and cancel() each answer while the provider is still asked.
+        ExecutorService plugin = Executors.newSingleThreadExecutor();
+        String other;
+        try {
+            assertEquals("running", plugin.submit(() -> state(id)).get(10, TimeUnit.SECONDS));
+            other = plugin.submit(() -> add(request(landscape, 1000, false))).get(10, TimeUnit.SECONDS);
+            plugin
+                .submit(() -> {
+                    jobs.cancel(id);
+                    return null;
+                })
+                .get(10, TimeUnit.SECONDS);
+            assertEquals("cancelled", plugin.submit(() -> state(id)).get(10, TimeUnit.SECONDS));
+        } finally {
+            plugin.shutdownNow();
+        }
+
+        // The provider answers that the access is gone. The cancel stands, and no `unknown` follows it.
+        TestVideos.release();
+        waitFor(other, "done");
+        waitForWork(id, WorkInfo.State.SUCCEEDED);
+        assertEquals("cancelled", state(id));
+        assertEquals(Arrays.asList("queued", "cancelled"), sentOf(id));
     }
 }

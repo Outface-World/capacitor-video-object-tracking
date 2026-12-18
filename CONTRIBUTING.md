@@ -53,6 +53,10 @@ A change to behaviour comes with a test that fails without it.
   background (`KnownMotion`). They hold the tracker's centre within 2 % of the frame's width.
 - The device tests and `test:ios` encode those frames as H.264 files, one of them stored turned a
   quarter with a rotation flag, and read them back through the platform's decoder.
+- The Android device tests read what a worker or WorkManager records on another thread only
+  through a wait (`waitFor`, `waitForWork`). To read between a stop and the stopped worker's
+  next frame, a test holds that worker in the rows sink (`heldUntilTheSystemStops`). `TestVideos`
+  is the test app's own `content://` video, which a test can keep from opening and have refuse.
 - A refusal is added to `test-vectors/refusals.json` first, then to `TrackRequest` on each
   platform.
 - No test and no part of the plugin makes a network request.

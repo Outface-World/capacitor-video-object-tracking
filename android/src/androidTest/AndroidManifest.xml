@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- The tests' own content:// videos, which TrackOnDeviceTest can keep from opening and have refuse. -->
+        <provider
+            android:name="io.github.sandman92.videoobjecttracking.TestVideos"
+            android:authorities="${applicationId}.videos"
+            android:exported="false" />
+    </application>
+</manifest>
