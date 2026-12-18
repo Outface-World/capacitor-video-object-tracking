@@ -686,8 +686,9 @@ public class TrackOnDeviceTest {
     }
 
     /**
-     * Holds runs 1 to {@code last} of the first job to send rows, each at its first rows, until the
-     * system stops it: a run stopped there has opened its video and cannot end before the stop.
+     * Holds runs 1 to {@code last} of the first job to send rows, each at its first rows from now,
+     * until the system stops it: a run stopped there has opened its video and cannot end first.
+     * Called after the test's last {@code add}, which waits for {@link TrackEvents#ORDER}.
      */
     private void holdTheFirstRowsOfRunsUpTo(int last) {
         AtomicReference<String> job = new AtomicReference<>();
@@ -800,8 +801,8 @@ public class TrackOnDeviceTest {
      */
     private void theRunAfterOneStoppedOpeningItsVideoSpeaksAlone(int stopped) throws Exception {
         TestVideos.hold("TrackWorker", stopped);
-        holdTheFirstRowsOfRunsUpTo(stopped - 1);
         String id = add(contentRequest(longClip, 0, true));
+        holdTheFirstRowsOfRunsUpTo(stopped - 1);
         for (int run = 1; run < stopped; run++) stopTheHeldRun(id);
         waitForAHeldOpen("run " + stopped + " opens its video");
         stopHeld(id);
@@ -833,10 +834,10 @@ public class TrackOnDeviceTest {
     public void aStartAfterTheLastRunWasStoppedAndIsStillAtAFrameFailsTheJob() throws Exception {
         // Run 3 is kept opening its video.
         TestVideos.hold("TrackWorker", TrackWorker.MAX_ATTEMPTS);
-        // A run stopped before it begins opens no video, and the hold counts the opens.
-        holdTheFirstRowsOfRunsUpTo(TrackWorker.MAX_ATTEMPTS - 1);
         String id = add(contentRequest(longClip, 0, true));
         String behind = add(request(landscape, 1000, false));
+        // A run stopped before it begins opens no video, and the hold counts the opens.
+        holdTheFirstRowsOfRunsUpTo(TrackWorker.MAX_ATTEMPTS - 1);
         for (int run = 1; run < TrackWorker.MAX_ATTEMPTS; run++) stopTheHeldRun(id);
         waitForAHeldOpen("run 3 opens its video");
         stopHeld(id);
@@ -1017,8 +1018,8 @@ public class TrackOnDeviceTest {
     @Test
     public void aStoppedSecondRunLeavingTheProviderDoesNotFailAThirdThatRuns() throws Exception {
         TestVideos.hold("VideoFile.accessEnded", 2);
-        holdTheFirstRowsOfRunsUpTo(1);
         String id = addAsAnEarlierProcessDid(longClip);
+        holdTheFirstRowsOfRunsUpTo(1);
         stopTheHeldRun(id);
         waitForAHeldOpen("run 2 asks the provider");
         stopHeld(id);
@@ -1037,9 +1038,9 @@ public class TrackOnDeviceTest {
     @Test
     public void aThirdRunStoppedWhileTheProviderIsAskedFailsTheJob() throws Exception {
         TestVideos.hold("VideoFile.accessEnded", TrackWorker.MAX_ATTEMPTS);
-        holdTheFirstRowsOfRunsUpTo(TrackWorker.MAX_ATTEMPTS - 1);
         String id = addAsAnEarlierProcessDid(longClip);
         String behind = add(request(landscape, 1000, false));
+        holdTheFirstRowsOfRunsUpTo(TrackWorker.MAX_ATTEMPTS - 1);
         for (int run = 1; run < TrackWorker.MAX_ATTEMPTS; run++) stopTheHeldRun(id);
         waitForAHeldOpen("run 3 asks the provider");
         stopHeld(id);
