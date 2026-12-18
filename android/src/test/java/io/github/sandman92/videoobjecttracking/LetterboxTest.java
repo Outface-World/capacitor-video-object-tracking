@@ -8,6 +8,8 @@ import org.junit.Test;
 /** A decoded frame turned upright and fitted into a model's input from its top left. */
 public class LetterboxTest {
 
+    private static final Letterbox.Matrix BT601 = new Letterbox.Matrix(Letterbox.Matrix.BT601, false);
+
     /** An 8-bit frame of {@code width × height}, each pixel's luma set by {@code luma}, chroma grey. */
     private static Letterbox.Yuv frame(int width, int height, int rotation, int[][] luma) {
         byte[] y = new byte[width * height];
@@ -18,7 +20,7 @@ public class LetterboxTest {
         byte[] v = new byte[cw * ch];
         java.util.Arrays.fill(u, (byte) 128);
         java.util.Arrays.fill(v, (byte) 128);
-        return new Letterbox.Yuv(width, height, y, width, 1, u, v, cw, 1, 0, rotation);
+        return new Letterbox.Yuv(width, height, y, width, 1, u, v, cw, 1, 0, rotation, BT601);
     }
 
     /** The blue value at {@code (x, y)} of a channels-last input of width {@code width}. */
@@ -27,7 +29,7 @@ public class LetterboxTest {
     }
 
     private static float shade(int luma) {
-        return Math.max(0, Math.min(255, 1.164f * (luma - 16)));
+        return Math.max(0, Math.min(255, (luma - 16) * 255f / 219));
     }
 
     @Test
@@ -102,12 +104,54 @@ public class LetterboxTest {
         byte[] y = { 81, 81, 81, 81 };
         byte[] u = { 90 };
         byte[] v = { (byte) 240 };
-        Letterbox.Yuv red = new Letterbox.Yuv(2, 2, y, 2, 1, u, v, 1, 1, 0, 0);
+        Letterbox.Yuv red = new Letterbox.Yuv(2, 2, y, 2, 1, u, v, 1, 1, 0, 0, BT601);
         float[] out = new float[3 * 2 * 2];
         Letterbox.fill(red, 2, 2, false, out);
         assertEquals(0, out[0], 2f);
         assertEquals(0, out[1], 2f);
         assertEquals(255, out[2], 2f);
+    }
+
+    /** Blue, green and red of a 2 × 2 frame of one colour, converted with {@code matrix}. */
+    private static float[] converted(int luma, int cb, int cr, Letterbox.Matrix matrix) {
+        byte[] y = { (byte) luma, (byte) luma, (byte) luma, (byte) luma };
+        Letterbox.Yuv frame = new Letterbox.Yuv(2, 2, y, 2, 1, new byte[] { (byte) cb }, new byte[] { (byte) cr }, 1, 1, 0, 0, matrix);
+        float[] out = new float[3 * 2 * 2];
+        Letterbox.fill(frame, 2, 2, false, out);
+        return new float[] { out[0], out[1], out[2] };
+    }
+
+    @Test
+    public void eachStandardsRedIsRed() {
+        // Limited-range red in each standard: BT.709 Y 63, Cb 102, Cr 240; BT.2020 Y 74, Cb 97, Cr 240.
+        float[] bt709 = converted(63, 102, 240, new Letterbox.Matrix(Letterbox.Matrix.BT709, false));
+        assertArrayEquals(new float[] { 0, 0, 255 }, bt709, 3f);
+        float[] bt2020 = converted(74, 97, 240, new Letterbox.Matrix(Letterbox.Matrix.BT2020, false));
+        assertArrayEquals(new float[] { 0, 0, 255 }, bt2020, 3f);
+        // Read as BT.601, BT.709's red is short of full red.
+        assertEquals(233, converted(63, 102, 240, BT601)[2], 2f);
+    }
+
+    @Test
+    public void fullRangeSamplesAreTakenAsTheyAre() {
+        Letterbox.Matrix full = new Letterbox.Matrix(Letterbox.Matrix.BT601, true);
+        assertArrayEquals(new float[] { 16, 16, 16 }, converted(16, 128, 128, full), 0.01f);
+        assertArrayEquals(new float[] { 235, 235, 235 }, converted(235, 128, 128, full), 0.01f);
+        assertArrayEquals(new float[] { 0, 0, 0 }, converted(16, 128, 128, BT601), 0.01f);
+        assertArrayEquals(new float[] { 255, 255, 255 }, converted(235, 128, 128, BT601), 0.01f);
+    }
+
+    @Test
+    public void aFileThatDoesNotSayIsBt709AboveStandardDefinitionAndLimitedRange() {
+        Letterbox.Matrix hd = Letterbox.Matrix.of(0, null, 1920, 1080);
+        assertEquals(Letterbox.Matrix.BT709, hd.standard);
+        assertEquals(false, hd.fullRange);
+        assertEquals(Letterbox.Matrix.BT709, Letterbox.Matrix.of(0, null, 720, 1280).standard);
+        assertEquals(Letterbox.Matrix.BT601, Letterbox.Matrix.of(0, null, 720, 576).standard);
+        assertEquals(Letterbox.Matrix.BT601, Letterbox.Matrix.of(0, null, 640, 480).standard);
+        Letterbox.Matrix said = Letterbox.Matrix.of(Letterbox.Matrix.BT601, true, 1920, 1080);
+        assertEquals(Letterbox.Matrix.BT601, said.standard);
+        assertEquals(true, said.fullRange);
     }
 
     @Test
@@ -116,7 +160,7 @@ public class LetterboxTest {
         byte[] y = { 0, (byte) 200, 0, (byte) 200, 0, (byte) 200, 0, (byte) 200 };
         byte[] u = { 0, (byte) 128 };
         byte[] v = { 0, (byte) 128 };
-        Letterbox.Yuv deep = new Letterbox.Yuv(2, 2, y, 4, 2, u, v, 2, 2, 1, 0);
+        Letterbox.Yuv deep = new Letterbox.Yuv(2, 2, y, 4, 2, u, v, 2, 2, 1, 0, BT601);
         float[] out = new float[3 * 2 * 2];
         Letterbox.fill(deep, 2, 2, false, out);
         assertEquals(shade(200), out[0], 0.01f);

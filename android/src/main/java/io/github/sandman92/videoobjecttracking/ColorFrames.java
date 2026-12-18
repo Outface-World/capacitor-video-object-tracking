@@ -62,7 +62,7 @@ final class ColorFrames {
             codec.configure(format, null, null, 0);
             codec.start();
             extractor.seekTo(target, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
-            return decode(extractor, codec, target, rotation);
+            return decode(extractor, codec, format, target, rotation);
         } catch (FrameReader.Unreadable | InterruptedException error) {
             throw error;
         } catch (Exception error) {
@@ -98,7 +98,7 @@ final class ColorFrames {
         return best != Long.MIN_VALUE ? best : first == Long.MAX_VALUE ? Long.MIN_VALUE : first;
     }
 
-    private static Frame decode(MediaExtractor extractor, MediaCodec codec, long target, int rotation)
+    private static Frame decode(MediaExtractor extractor, MediaCodec codec, MediaFormat format, long target, int rotation)
         throws FrameReader.Unreadable, InterruptedException
     {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
@@ -131,7 +131,7 @@ final class ColorFrames {
                 Image image = codec.getOutputImage(out);
                 if (image == null) throw new FrameReader.Unreadable("the decoder gave no image");
                 try {
-                    return new Frame(copy(image, rotation), target);
+                    return new Frame(copy(image, rotation, codec.getOutputFormat(), format), target);
                 } finally {
                     image.close();
                     codec.releaseOutputBuffer(out, false);
@@ -143,7 +143,7 @@ final class ColorFrames {
     }
 
     /** The image's planes inside its crop, copied out of the decoder's buffer. */
-    private static Letterbox.Yuv copy(Image image, int rotation) {
+    private static Letterbox.Yuv copy(Image image, int rotation, MediaFormat output, MediaFormat input) {
         Rect crop = image.getCropRect();
         Image.Plane[] planes = image.getPlanes();
         // 10-bit output (P010) keeps each sample in two little-endian bytes, the value in the top ten bits.
@@ -165,8 +165,40 @@ final class ColorFrames {
             ((crop.width() + 1) / 2) * uvPixel,
             uvPixel,
             high,
-            rotation
+            rotation,
+            matrix(output, input, crop.width(), crop.height())
         );
+    }
+
+    /** The colour standard and range the decoder's output names, else the file's, else {@link Letterbox.Matrix#of}'s guess. */
+    private static Letterbox.Matrix matrix(MediaFormat output, MediaFormat input, int width, int height) {
+        int standard = 0;
+        Boolean full = null;
+        for (MediaFormat format : new MediaFormat[] { output, input }) {
+            if (standard == 0 && format.containsKey(MediaFormat.KEY_COLOR_STANDARD)) {
+                standard = standard(format.getInteger(MediaFormat.KEY_COLOR_STANDARD));
+            }
+            if (full == null && format.containsKey(MediaFormat.KEY_COLOR_RANGE)) {
+                int range = format.getInteger(MediaFormat.KEY_COLOR_RANGE);
+                if (range == MediaFormat.COLOR_RANGE_FULL) full = true;
+                if (range == MediaFormat.COLOR_RANGE_LIMITED) full = false;
+            }
+        }
+        return Letterbox.Matrix.of(standard, full, width, height);
+    }
+
+    private static int standard(int value) {
+        switch (value) {
+            case MediaFormat.COLOR_STANDARD_BT709:
+                return Letterbox.Matrix.BT709;
+            case MediaFormat.COLOR_STANDARD_BT601_PAL:
+            case MediaFormat.COLOR_STANDARD_BT601_NTSC:
+                return Letterbox.Matrix.BT601;
+            case MediaFormat.COLOR_STANDARD_BT2020:
+                return Letterbox.Matrix.BT2020;
+            default:
+                return 0;
+        }
     }
 
     /** {@code rows} rows of {@code bytes} bytes from {@code (left, top)} of a plane, packed. */

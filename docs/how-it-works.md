@@ -240,8 +240,11 @@ its output.
   before the time, the decoder scaling to the fitted size in BGRA.
 - **`Letterbox`** turns the frame upright, scales it to fit the input with its aspect kept and
   places it at the input's top left, the rest grey (114), as blue, green and red from 0 to 255:
-  YOLOX was trained on images prepared so. Android converts YUV with BT.601 limited range and
-  averages up to 4 × 4 samples per input pixel; 10-bit frames are read by their high byte.
+  YOLOX was trained on images prepared so. Android converts YUV with the colour standard (BT.601,
+  BT.709 or BT.2020) and range the decoder's output names, else the file's; where neither says,
+  BT.709 above 576 lines and BT.601 at or below, limited range. It averages up to 4 × 4 samples
+  per input pixel; 10-bit frames are read by their high byte. On iOS `AVAssetReader` converts to
+  BGRA by the file's own colour tags.
 - **`YoloxDecoder`** takes each row's box from its anchor (`(t + grid) × stride` for the centre,
   `exp(t) × stride` for the size), its most likely label, and a confidence of objectness × that
   label's score. Rows under the confidence or of labels not asked for are dropped before the

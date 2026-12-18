@@ -11,6 +11,47 @@ final class Letterbox {
     /** Samples taken per output pixel along each axis, at most: enough to average a 1080p frame down to 416. */
     static final int MAX_SAMPLES = 4;
 
+    /** How a frame's YUV becomes RGB: its colour standard's luma weights and the range of its samples. */
+    static final class Matrix {
+
+        static final int BT601 = 601;
+        static final int BT709 = 709;
+        static final int BT2020 = 2020;
+
+        final int standard;
+        final boolean fullRange;
+        final float yOffset;
+        final float yScale;
+        final float rCr;
+        final float gCb;
+        final float gCr;
+        final float bCb;
+
+        Matrix(int standard, boolean fullRange) {
+            this.standard = standard;
+            this.fullRange = fullRange;
+            double kr = standard == BT709 ? 0.2126 : standard == BT2020 ? 0.2627 : 0.299;
+            double kb = standard == BT709 ? 0.0722 : standard == BT2020 ? 0.0593 : 0.114;
+            double kg = 1 - kr - kb;
+            double c = fullRange ? 1 : 255.0 / 224;
+            yOffset = fullRange ? 0 : 16;
+            yScale = (float) (fullRange ? 1 : 255.0 / 219);
+            rCr = (float) (2 * (1 - kr) * c);
+            gCb = (float) ((2 * kb * (1 - kb)) / kg * c);
+            gCr = (float) ((2 * kr * (1 - kr)) / kg * c);
+            bCb = (float) (2 * (1 - kb) * c);
+        }
+
+        /**
+         * The matrix for a frame of {@code width × height}, {@code standard} 0 and {@code fullRange}
+         * null where the file does not say: BT.709 above 576 lines, else BT.601, limited range.
+         */
+        static Matrix of(int standard, Boolean fullRange, int width, int height) {
+            int known = standard != 0 ? standard : Math.min(width, height) > 576 ? BT709 : BT601;
+            return new Matrix(known, fullRange != null && fullRange);
+        }
+    }
+
     /** A YUV 4:2:0 frame as decoded: three planes, each with its strides, and the turn that shows it upright. */
     static final class Yuv {
 
@@ -28,8 +69,22 @@ final class Letterbox {
         final int highByte;
         /** Clockwise, a multiple of 90. */
         final int rotation;
+        final Matrix matrix;
 
-        Yuv(int width, int height, byte[] y, int yRow, int yPixel, byte[] u, byte[] v, int uvRow, int uvPixel, int highByte, int rotation) {
+        Yuv(
+            int width,
+            int height,
+            byte[] y,
+            int yRow,
+            int yPixel,
+            byte[] u,
+            byte[] v,
+            int uvRow,
+            int uvPixel,
+            int highByte,
+            int rotation,
+            Matrix matrix
+        ) {
             this.width = width;
             this.height = height;
             this.y = y;
@@ -41,6 +96,7 @@ final class Letterbox {
             this.uvPixel = uvPixel;
             this.highByte = highByte;
             this.rotation = rotation;
+            this.matrix = matrix;
         }
 
         int shownWidth() {
@@ -67,6 +123,7 @@ final class Letterbox {
         int ny = Math.max(1, Math.min(MAX_SAMPLES, (int) Math.ceil(stepY)));
         int plane = width * height;
         int[] coded = new int[2];
+        Matrix m = frame.matrix;
         for (int oy = 0; oy < height; oy++) {
             for (int ox = 0; ox < width; ox++) {
                 float b = PAD;
@@ -90,13 +147,12 @@ final class Letterbox {
                         }
                     }
                     float n = nx * ny;
-                    // BT.601, limited range: what a video decoder's YUV is unless the file says otherwise.
-                    float luma = 1.164f * (sy / n - 16);
+                    float luma = m.yScale * (sy / n - m.yOffset);
                     float cb = su / n - 128;
                     float cr = sv / n - 128;
-                    r = clamp(luma + 1.596f * cr);
-                    g = clamp(luma - 0.392f * cb - 0.813f * cr);
-                    b = clamp(luma + 2.017f * cb);
+                    r = clamp(luma + m.rCr * cr);
+                    g = clamp(luma - m.gCb * cb - m.gCr * cr);
+                    b = clamp(luma + m.bCb * cb);
                 }
                 int at = oy * width + ox;
                 if (channelsFirst) {
