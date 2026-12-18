@@ -120,10 +120,15 @@ async function unpackModel(url) {
   await Filesystem.rmdir({ path: 'picked-model', directory: Directory.Cache, recursive: true }).catch(() => {});
   let found;
   for (const [name, bytes] of Object.entries(entries)) {
-    // Folders are made with their files; Finder's resource forks and names leaving the folder are skipped.
-    if (name.endsWith('/') || name.startsWith('__MACOSX/') || name.split('/').includes('..')) continue;
+    // Finder's resource forks and names leaving the folder are skipped.
+    if (name.startsWith('__MACOSX/') || name.split('/').includes('..')) continue;
     found ??= /^(.*?\.(?:mlpackage|mlmodelc|tflite))(?:\/|$)/i.exec(name)?.[1];
-    await writeCache(`picked-model/${name}`, bytes);
+    const path = `picked-model/${name}`;
+    if (name.endsWith('/')) {
+      await Filesystem.mkdir({ path, directory: Directory.Cache, recursive: true }).catch(() => {});
+    } else {
+      await writeCache(path, bytes);
+    }
   }
   return found && (await Filesystem.getUri({ path: `picked-model/${found}`, directory: Directory.Cache })).uri;
 }
