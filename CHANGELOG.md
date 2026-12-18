@@ -16,8 +16,8 @@ Every release is listed here, newest first. Versions follow [semantic versioning
 - Models run on the GPU on Android, through LiteRT, with the CPU as fallback, and on the
   accelerators Core ML chooses on iOS. LiteRT and its GPU delegate are new Android dependencies.
 - `tools/models.py` converts a YOLOX checkpoint into both files and fetches the test model.
-- The example app loads a model, shows the benchmark, draws the detections on a frame and tracks
-  the one tapped.
+- The example app loads a model from its bundle or a picked file (on iOS a zipped `.mlpackage`
+  or `.mlmodelc`), shows the benchmark, draws the detections on a frame and tracks the one tapped.
 
 ## 0.1.0 (unreleased)
 
