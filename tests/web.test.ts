@@ -10,7 +10,17 @@ describe('the web', () => {
   });
 
   it('refuses every other method as unavailable', async () => {
-    for (const call of [() => web.track(), () => web.getJob(), () => web.cancel()]) {
+    const calls = [
+      () => web.track(),
+      () => web.getJob(),
+      () => web.cancel(),
+      () => web.loadModel(),
+      () => web.unloadModel(),
+      () => web.detect(),
+      () => web.deviceInfo(),
+      () => web.benchmark(),
+    ];
+    for (const call of calls) {
       await expect(call()).rejects.toMatchObject({ code: 'UNAVAILABLE' });
     }
   });
