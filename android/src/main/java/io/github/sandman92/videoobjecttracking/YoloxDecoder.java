@@ -39,21 +39,26 @@ final class YoloxDecoder {
 
         /** The API's {@code Detection}: positions to a 100,000th of the frame, as track rows are. */
         JSONObject json() throws JSONException {
+            // The far edges are rounded and the sizes taken from them: rounding a size on its own can
+            // put x + width past 1, which track() refuses.
+            long left = units(x);
+            long top = units(y);
             return new JSONObject()
                 .put("label", label)
-                .put("confidence", round(confidence, 1e3))
+                .put("confidence", Math.round(confidence * 1e3) / 1e3)
                 .put(
                     "box",
                     new JSONObject()
-                        .put("x", round(x, 1e5))
-                        .put("y", round(y, 1e5))
-                        .put("width", round(width, 1e5))
-                        .put("height", round(height, 1e5))
+                        .put("x", left / 1e5)
+                        .put("y", top / 1e5)
+                        .put("width", (units(x + width) - left) / 1e5)
+                        .put("height", (units(y + height) - top) / 1e5)
                 );
         }
 
-        private static double round(float value, double scale) {
-            return Math.round(value * scale) / scale;
+        /** {@code value} in 100,000ths. */
+        private static long units(float value) {
+            return Math.round(value * 1e5);
         }
     }
 

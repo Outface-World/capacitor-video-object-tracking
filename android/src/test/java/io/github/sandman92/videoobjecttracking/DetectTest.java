@@ -132,6 +132,13 @@ public class DetectTest {
                     );
                 }
             }
+            for (YoloxDecoder.Detection d : found) {
+                // Throws if track() would refuse the detection as its subject.
+                TrackRequest.parse(
+                    new JSONObject().put("video", "/data/clip.mp4").put("startTimeMs", 0).put("subject", d.json()),
+                    (video) -> 10000.0
+                );
+            }
         }
     }
 }

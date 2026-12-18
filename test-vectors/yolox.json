@@ -1,5 +1,5 @@
 {
-  "about": "Made-up YOLOX outputs and the detections each decodes to. `rows` sets rows of the output by index ([tx, ty, tw, th, objectness, one score per label]); every other row is zeros. `frame` is the frame as displayed, letterboxed into `inputSize`. Boxes are fractions of the frame. The Android and iOS unit tests both decode every case.",
+  "about": "Made-up YOLOX outputs and the detections each decodes to. `rows` sets rows of the output by index ([tx, ty, tw, th, objectness, one score per label]); every other row is zeros. `frame` is the frame as displayed, letterboxed into `inputSize`. Boxes are fractions of the frame. The Android and iOS unit tests both decode every case, and check that `track()` takes each detection as its subject.",
   "cases": [
     { "name": "one subject at stride 8",
       "inputSize": { "width": 32, "height": 32 }, "labels": ["person", "chair", "dog"], "frame": { "width": 64, "height": 64 },
@@ -124,6 +124,12 @@
       "inputSize": { "width": 64, "height": 32 }, "labels": ["person", "chair", "dog"], "frame": { "width": 128, "height": 64 },
       "rows": { "41": [0.5, 0.5, 0, 0, 0.9, 0, 0, 0.9] },
       "options": {},
-      "expected": [{ "label": "dog", "confidence": 0.81, "box": { "x": 0.5, "y": 0, "width": 0.5, "height": 1 } }] }
+      "expected": [{ "label": "dog", "confidence": 0.81, "box": { "x": 0.5, "y": 0, "width": 0.5, "height": 1 } }] },
+
+    { "name": "a box cut at the frame's right edge ends at the edge once rounded, as track() takes it",
+      "inputSize": { "width": 32, "height": 32 }, "labels": ["person"], "frame": { "width": 1920, "height": 1920 },
+      "rows": { "20": [1.140625, 0.5, 0.6931471805599453, 0, 0.9, 1] },
+      "options": {},
+      "expected": [{ "label": "person", "confidence": 0.9, "box": { "x": 0.14063, "y": 0, "width": 0.85937, "height": 1 } }] }
   ]
 }

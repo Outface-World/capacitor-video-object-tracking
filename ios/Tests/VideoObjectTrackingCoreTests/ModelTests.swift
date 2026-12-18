@@ -178,6 +178,11 @@ final class ModelTests: XCTestCase {
                     XCTAssertEqual(try XCTUnwrap(box[key]), try XCTUnwrap(wantBox[key]), accuracy: 1e-4, "\(name) \(key)")
                 }
             }
+            for detection in found {
+                XCTAssertNoThrow(try TrackRequest(["video": "/data/clip.mp4", "startTimeMs": 0, "subject": detection.json]) { _ in
+                    10_000
+                }, "\(name): track() takes the detection")
+            }
         }
     }
 

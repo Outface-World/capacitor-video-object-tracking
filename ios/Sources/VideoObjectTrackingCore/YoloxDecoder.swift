@@ -75,11 +75,16 @@ public struct Detection: Equatable {
 
     /// The API's `Detection`: positions to 5 places, the confidence to 3.
     public var json: [String: Any] {
-        func round(_ value: Float, _ scale: Double) -> Double { (Double(value) * scale).rounded() / scale }
+        // The far edges are rounded and the sizes taken from them: rounding a size on its own can
+        // put x + width past 1, which track() refuses.
+        func units(_ value: Float) -> Double { (Double(value) * 1e5).rounded() }
+        let left = units(x)
+        let top = units(y)
         return [
             "label": label,
-            "confidence": round(confidence, 1e3),
-            "box": ["x": round(x, 1e5), "y": round(y, 1e5), "width": round(width, 1e5), "height": round(height, 1e5)]
+            "confidence": (Double(confidence) * 1e3).rounded() / 1e3,
+            "box": ["x": left / 1e5, "y": top / 1e5,
+                    "width": (units(x + width) - left) / 1e5, "height": (units(y + height) - top) / 1e5]
         ]
     }
 }
