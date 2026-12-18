@@ -119,10 +119,18 @@ process.
   released or cancelled, never both. Nothing that waits on another app is done under it: every
   call of the plugin waits for it.
 - **One run speaks for a job.** `TrackEvents` holds, for each job, the run that speaks for it:
-  the latest one started, until that run is over or the job ends, by `cancel()`, the start-frame
-  check or a worker. A run that does not speak stops at its next frame, records nothing and
-  sends nothing. So a worker's progress and rows stop with the job's end, and of two runs of
-  one job only the later is heard.
+  the latest one to start in this process, until the job ends, by `cancel()`, the start-frame
+  check or a worker. The number only rises, and a run counts from the moment its worker
+  reaches the job, before it asks or sends anything. A run that does not speak stops at its
+  next frame, records nothing and sends nothing. So a worker's progress and rows stop with the
+  job's end, and of two runs of one job only the later is heard.
+- **A stopped run returns late.** A worker the system stopped goes on until its next check,
+  and WorkManager can start the next run first. The stopped worker is behind it wherever it
+  waits with `TrackEvents.ORDER` free: for its turn at the lock, for the provider asked about
+  its access, for the video to open, for a frame, for the foreground service. So every time a
+  worker takes the lock it first reads its standing (`Standing.of`): the job has ended, or a
+  later run has started, and it does nothing; otherwise it goes on from where it is. The
+  outcome does not depend on which of two runs returns first.
 - **Files.** `JobFiles` keeps one folder in the app's files that are not backed up
   (`getNoBackupFilesDir()`), which the system does not clear when storage is short. A path is
   written through `<id>.json.part`, removed again where the write fails. An ended job's file
@@ -137,7 +145,7 @@ process.
 - **A whole path or none.** The path is kept only once both directions are done, so a stopped or
   cancelled track never leaves part of a path to report as finished. A path that is whole when
   the system stops the worker is kept: the job is done, and the run WorkManager starts next
-  finds it so. Where that run has begun before the path is kept, the stopped run drops its
+  finds it so. Where that run has started before the path is kept, the stopped run drops its
   path: the new run tracks again, or fails the job where the stopped run was the last allowed.
 - **Stopped by the system.** WorkManager starts a stopped track again from the beginning, once
   10 s for each run so far have passed since the job's turn came. A run stopped later than that
@@ -146,11 +154,14 @@ process.
   finds the job failed and returns, and the jobs queued behind wait for that.
 - **Between a stop and its record.** WorkManager marks a stopped run enqueued at once. The
   worker learns of the stop at its next frame and records it then: `queued`, or `failed` for
-  the last run. Until then `getJob()` answers `queued`, or `running` once the next run has
-  started. WorkManager starts the next run as soon as its wait is over, which for a run stopped
-  late is at once, with the stopped one still at a frame. The new run then speaks for the job
-  and the stopped one goes silent. A start that finds the last run allowed still speaking
-  records the job as failed itself.
+  the last run. A run stopped before it began, while the provider was asked, records the same
+  and sends no `running`. Until then `getJob()` answers `queued`, or `running` once the next
+  run has started. WorkManager starts the next run as soon as its wait is over, which for a
+  run stopped late is at once, before the stopped one has returned. The new run then speaks
+  for the job and the stopped one goes silent. A start past the last run allowed, in a
+  process that has seen an earlier run of the job, records the job as failed itself: each
+  run allowed was stopped and none has ended the job. After the process has ended nothing
+  says which runs started, and that start tracks.
 - **Long footage.** An ordinary worker gets about ten minutes. A track over more than
   `foregroundAfterSeconds` of footage promotes itself to WorkManager's foreground service first
   (media processing from Android 15, data sync before), with a notification while it runs.
@@ -160,9 +171,10 @@ process.
   URI ends. Access the app had kept itself is never noted, so never given up. Each job carries
   `TrackEvents.PROCESS` of the process that took its request. A worker in a later process whose
   video's provider refuses to open it drops the job: it reads as `unknown`, as a job does on
-  iOS after the process ends. The worker asks the provider before it takes `TrackEvents.ORDER`
-  and reads the job's files again under it, so a `cancel()` that arrives meanwhile stands. In
-  the process that took the request, a video that cannot be opened fails the job as unreadable.
+  iOS after the process ends. The worker asks the provider with `TrackEvents.ORDER` free and
+  reads its standing again under it, so a `cancel()` that arrives meanwhile stands, and so
+  does a later run started meanwhile. In the process that took the request, a video that
+  cannot be opened fails the job as unreadable.
 - **Plugin instances.** An activity replaced in the same process loads a new plugin before the
   old one is destroyed. `TrackEvents.unlisten` clears the sink only when it is still the
   destroyed plugin's.

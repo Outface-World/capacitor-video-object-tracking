@@ -106,17 +106,6 @@ public class TrackWorker extends Worker {
         return Result.success(data.build());
     }
 
-    private Result stoppedTooOften(JobFiles files, String id) {
-        return fail(files, id, TrackRun.REASON_FAILED, -1, "The system stopped the track " + MAX_ATTEMPTS + " times");
-    }
-
-    /** Ended with no path, as {@link JobFiles} says: nothing to run and nothing to send. */
-    private Result ended(JobFiles files, String id) {
-        TrackEvents.over(id, run);
-        forgetAccess(getApplicationContext(), files, id);
-        return result(false);
-    }
-
     /** The app's access to the video ended with the process that took the request: the job is dropped. */
     private Result dropped(JobFiles files, String id) {
         Log.w(TAG, "track " + id + " dropped: the app's access to its video ended with the app's process");
@@ -130,24 +119,30 @@ public class TrackWorker extends Worker {
         return result(false);
     }
 
-    /** What this run returns when the job needs no run, or null. The caller holds {@link TrackEvents#ORDER}. */
-    private Result settled(JobFiles files, String id) {
-        if (files.ended(id) != null) return ended(files, id);
-        // Done by a run the system stopped as it ended: WorkManager dropped that run's result.
-        if (files.hasPath(id)) return result(true);
-        // The last run allowed was stopped and is still at a frame: it has not said so yet.
-        if (TrackEvents.speaker(id) >= MAX_ATTEMPTS) return stoppedTooOften(files, id);
-        return null;
-    }
-
     /**
-     * What this run returns when it may not end the job, or null: the job was ended from outside,
-     * or a later run speaks for it. The caller holds {@link TrackEvents#ORDER}.
+     * What this run returns where it may not go on from {@code at}, or null. The caller holds
+     * {@link TrackEvents#ORDER}, and every take of it by a worker opens with this.
      */
-    private Result silenced(JobFiles files, String id) {
-        if (files.ended(id) != null) return ended(files, id);
-        if (!TrackEvents.speaks(id, run)) return result(false);
-        return null;
+    private Result standing(Standing.At at, JobFiles files, String id, boolean accessEnded) {
+        int latest = TrackEvents.speaker(id);
+        switch (Standing.of(at, run, latest, files.ended(id) != null, files.hasPath(id), accessEnded, isStopped())) {
+            case NOTHING_ENDED:
+                forgetAccess(getApplicationContext(), files, id);
+                return result(false);
+            case NOTHING_REPLACED:
+                return result(false);
+            case NOTHING_DONE:
+                return result(true);
+            case FAIL_STOPPED:
+                return fail(files, id, TrackRun.REASON_FAILED, -1, "The system stopped the track " + MAX_ATTEMPTS + " times");
+            case DROP:
+                return dropped(files, id);
+            case QUEUE:
+                TrackEvents.progress(id, "queued", 0, null);
+                return Result.retry();
+            default:
+                return null;
+        }
     }
 
     @NonNull
@@ -160,16 +155,16 @@ public class TrackWorker extends Worker {
         String video = String.valueOf(input.getString(KEY_VIDEO));
         run = getRunAttemptCount() + 1;
         synchronized (TrackEvents.ORDER) {
-            Result settled = settled(files, id);
-            if (settled != null) return settled;
+            Result over = standing(Standing.At.START, files, id, false);
+            if (over != null) return over;
+            TrackEvents.started(id, run);
         }
         // Asked with ORDER free: every call of the plugin waits for ORDER, and a provider can be slow to answer.
         boolean accessEnded = !TrackEvents.PROCESS.equals(input.getString(KEY_PROCESS)) && VideoFile.accessEnded(context, video);
         synchronized (TrackEvents.ORDER) {
-            Result settled = settled(files, id);
-            if (settled != null) return settled;
-            if (accessEnded) return dropped(files, id);
-            TrackEvents.begin(id, run);
+            Result over = standing(Standing.At.BEGIN, files, id, accessEnded);
+            if (over != null) return over;
+            TrackEvents.running(id, run, 0);
         }
         boolean isBox = input.getBoolean(KEY_IS_BOX, false);
         boolean stream = input.getBoolean(KEY_STREAM, false);
@@ -211,8 +206,8 @@ public class TrackWorker extends Worker {
             );
             String json = path.toJson();
             synchronized (TrackEvents.ORDER) {
-                Result silenced = silenced(files, id);
-                if (silenced != null) return silenced;
+                Result over = standing(Standing.At.FINISHED, files, id, false);
+                if (over != null) return over;
                 // Kept even if the system has stopped this run: the path is whole, and the next run finds it.
                 files.keepPath(id, json);
                 forgetAccess(context, files, id);
@@ -247,23 +242,18 @@ public class TrackWorker extends Worker {
             return result(true);
         } catch (TrackRun.Failure failure) {
             synchronized (TrackEvents.ORDER) {
-                Result silenced = silenced(files, id);
-                return silenced != null ? silenced : fail(files, id, failure.reason, failure.point, failure.getMessage());
+                Result over = standing(Standing.At.FINISHED, files, id, false);
+                return over != null ? over : fail(files, id, failure.reason, failure.point, failure.getMessage());
             }
         } catch (TrackRun.Stopped | InterruptedException stopped) {
             synchronized (TrackEvents.ORDER) {
-                Result silenced = silenced(files, id);
-                if (silenced != null) return silenced;
-                if (run >= MAX_ATTEMPTS) return stoppedTooOften(files, id);
-                TrackEvents.over(id, run);
-                TrackEvents.progress(id, "queued", 0, null);
+                return standing(Standing.At.STOPPED, files, id, false);
             }
-            return Result.retry();
         } catch (Throwable error) {
             // Also an Error: thrown out of here, it would fail the chain and the jobs queued behind this one.
             synchronized (TrackEvents.ORDER) {
-                Result silenced = silenced(files, id);
-                return silenced != null ? silenced : fail(files, id, TrackRun.REASON_FAILED, -1, String.valueOf(error.getMessage()));
+                Result over = standing(Standing.At.FINISHED, files, id, false);
+                return over != null ? over : fail(files, id, TrackRun.REASON_FAILED, -1, String.valueOf(error.getMessage()));
             }
         }
     }

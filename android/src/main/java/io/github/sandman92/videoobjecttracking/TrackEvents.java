@@ -33,8 +33,8 @@ final class TrackEvents {
     private static final AtomicReference<Sink> sink = new AtomicReference<>();
 
     /**
-     * The run that speaks for each job: the latest one started, until it is over or the job
-     * ends. WorkManager can start a run while the one it stopped is still at a frame.
+     * The run that speaks for each job: the latest one to start in this process, until the job
+     * ends. WorkManager can start a run before the one it stopped has returned.
      */
     private static final Map<String, Integer> speaking = new ConcurrentHashMap<>();
 
@@ -57,12 +57,12 @@ final class TrackEvents {
         }
     }
 
-    /** Run {@code run} of the job starts and speaks for it from here. An earlier run still at a frame goes silent. */
-    static void begin(String id, int run) {
-        synchronized (ORDER) {
-            speaking.put(id, run);
-            progress(id, "running", 0, null);
-        }
+    /**
+     * Run {@code run} of the job has started. It speaks for the job from here and every earlier
+     * run goes silent. A run that starts after a later one never speaks: the number only rises.
+     */
+    static void started(String id, int run) {
+        speaking.merge(id, run, Math::max);
     }
 
     /** The run that speaks for the job, or 0 when none does. */
@@ -97,10 +97,5 @@ final class TrackEvents {
             speaking.remove(id);
             progress(id, state, progress, failureJson);
         }
-    }
-
-    /** Run {@code run} is over and the job is not: the system stopped it, or it found the job ended. */
-    static void over(String id, int run) {
-        speaking.remove(id, run);
     }
 }

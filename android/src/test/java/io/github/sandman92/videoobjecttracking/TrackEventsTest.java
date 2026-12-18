@@ -34,17 +34,16 @@ public class TrackEventsTest {
     @After
     public void forget() {
         TrackEvents.listen(null);
-        for (int run = 1; run <= 4; run++) {
-            TrackEvents.over(A, run);
-            TrackEvents.over(B, run);
-        }
+        TrackEvents.end(A, "cancelled", 0, null);
+        TrackEvents.end(B, "cancelled", 0, null);
     }
 
     @Test
     public void nothingOfAJobFollowsItsEndFromOutside() {
         Seen seen = new Seen();
         TrackEvents.listen(seen);
-        TrackEvents.begin(A, 1);
+        TrackEvents.started(A, 1);
+        TrackEvents.running(A, 1, 0);
         TrackEvents.running(A, 1, 0.1);
         TrackEvents.rows(A, 1, true, "[]", 100);
         TrackEvents.end(A, "cancelled", 0, null);
@@ -59,7 +58,8 @@ public class TrackEventsTest {
     public void anotherJobIsStillHeard() {
         Seen seen = new Seen();
         TrackEvents.listen(seen);
-        TrackEvents.begin(B, 1);
+        TrackEvents.started(B, 1);
+        TrackEvents.running(B, 1, 0);
         TrackEvents.end(A, "failed", 0, "{}");
         TrackEvents.running(B, 1, 0.5);
         TrackEvents.rows(B, 1, false, "[]", 0);
@@ -70,40 +70,56 @@ public class TrackEventsTest {
     public void aRunTheNextHasReplacedSendsNothing() {
         Seen seen = new Seen();
         TrackEvents.listen(seen);
-        TrackEvents.begin(A, 1);
-        // The system stopped run 1, and run 2 starts while run 1 is still at a frame.
-        TrackEvents.begin(A, 2);
+        TrackEvents.started(A, 1);
+        TrackEvents.running(A, 1, 0);
+        // The system stopped run 1, and run 2 starts before run 1 has returned.
+        TrackEvents.started(A, 2);
         assertFalse(TrackEvents.speaks(A, 1));
         assertTrue(TrackEvents.speaks(A, 2));
         TrackEvents.running(A, 1, 0.4);
         TrackEvents.rows(A, 1, true, "[]", 100);
-        TrackEvents.running(A, 2, 0.1);
+        TrackEvents.running(A, 2, 0);
         TrackEvents.rows(A, 2, true, "[]", 50);
-        assertEquals(Arrays.asList(A + " running", A + " running", A + " running", A + " rows"), seen.events);
-        // Run 1 reaches its next frame: run 2 goes on speaking.
-        TrackEvents.over(A, 1);
-        assertEquals(2, TrackEvents.speaker(A));
+        assertEquals(Arrays.asList(A + " running", A + " running", A + " rows"), seen.events);
     }
 
     @Test
-    public void aRunThatIsOverSpeaksNoMoreAndTheJobHasNoSpeaker() {
-        TrackEvents.begin(A, 3);
+    public void aRunThatStartsAfterALaterOneNeverSpeaks() {
+        Seen seen = new Seen();
+        TrackEvents.listen(seen);
+        // Run 1 was stopped before its worker reached the job, and reaches it after run 2 has.
+        TrackEvents.started(A, 2);
+        TrackEvents.started(A, 1);
+        assertEquals(2, TrackEvents.speaker(A));
+        assertFalse(TrackEvents.speaks(A, 1));
+        TrackEvents.running(A, 1, 0);
+        TrackEvents.rows(A, 1, true, "[]", 100);
+        assertTrue(seen.events.isEmpty());
+    }
+
+    @Test
+    public void aStoppedRunIsTheLatestUntilTheNextStarts() {
+        TrackEvents.started(A, 2);
+        // Run 2 was stopped and said so. Run 1 returns before run 3 starts, and is still not the latest.
+        assertEquals(2, TrackEvents.speaker(A));
+        assertFalse(TrackEvents.speaks(A, 1));
+        TrackEvents.started(A, 3);
         assertEquals(3, TrackEvents.speaker(A));
-        TrackEvents.over(A, 3);
-        assertEquals(0, TrackEvents.speaker(A));
-        assertFalse(TrackEvents.speaks(A, 3));
+        assertFalse(TrackEvents.speaks(A, 2));
     }
 
     @Test
     public void aJobThatEndedHasNoSpeakerWhicheverRunEndedIt() {
         Seen seen = new Seen();
         TrackEvents.listen(seen);
-        TrackEvents.begin(A, 3);
-        // Run 4 finds run 3 still speaking and ends the job in its place.
+        TrackEvents.started(A, 3);
+        TrackEvents.running(A, 3, 0);
+        // The fourth start finds that run 3 started and ends the job in its place.
         TrackEvents.end(A, "failed", 0.2, "{}");
         TrackEvents.running(A, 3, 0.3);
         TrackEvents.rows(A, 3, true, "[]", 100);
         assertEquals(0, TrackEvents.speaker(A));
+        assertFalse(TrackEvents.speaks(A, 3));
         assertEquals(Arrays.asList(A + " running", A + " failed"), seen.events);
     }
 
