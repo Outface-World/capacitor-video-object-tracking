@@ -1,0 +1,33 @@
+# SwiftLint's rules for `npm run swiftlint`. The size limits sit above the code as it is, so a
+# function, type or file that grows past them is flagged. `ios/Tests/.swiftlint.yml` relaxes the
+# rules that suit the plugin's own code only.
+excluded:
+  - node_modules
+  - ios/Pods
+  - ios/CoreTests
+  - example-app
+  - "**/.build"
+opt_in_rules:
+  - implicitly_unwrapped_optional
+  - file_name_no_space
+  - force_unwrapping
+  - function_default_parameter_at_end
+  - lower_acl_than_parent
+  - modifier_order
+  - overridden_super_call
+  - unowned_variable_capture
+line_length:
+  warning: 150
+  ignores_function_declarations: true
+  ignores_comments: true
+  ignores_interpolated_strings: true
+  ignores_urls: true
+# One-letter names (`x`, `y`, `w`, `h`, `i`) are the tracker's arithmetic.
+identifier_name:
+  min_length: 1
+function_parameter_count:
+  warning: 7
+  error: 8
+type_body_length:
+  warning: 300
+  error: 400

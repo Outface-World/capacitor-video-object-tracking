@@ -1,0 +1,138 @@
+package io.github.sandman92.videoobjecttracking;
+
+import android.content.Context;
+import android.util.Log;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONException;
+
+/**
+ * The plugin's Android side: start a track, read its job, cancel it, and pass its progress and
+ * rows on as events. {@code src/definitions.ts} is the API; {@link TrackJobs} holds the jobs.
+ */
+@CapacitorPlugin(name = "VideoObjectTracking")
+public class VideoObjectTrackingPlugin extends Plugin {
+
+    private static final String TAG = TrackWorker.TAG;
+
+    /**
+     * Where this plugin's calls run, one at a time and in the order they came: off Capacitor's
+     * shared plugin thread, since they read files and wait on WorkManager.
+     */
+    private final ExecutorService work = Executors.newSingleThreadExecutor();
+
+    private TrackJobs jobs;
+    private TrackEvents.Sink sink;
+
+    @Override
+    public void load() {
+        jobs = new TrackJobs(getContext());
+        sink = new TrackEvents.Sink() {
+            @Override
+            public void progress(String id, String state, double progress, String failureJson) {
+                try {
+                    JSObject event = new JSObject();
+                    event.put("jobId", id);
+                    event.put("state", state);
+                    event.put("progress", progress);
+                    if (failureJson != null) event.put("failure", new JSObject(failureJson));
+                    notifyListeners("trackProgress", event);
+                } catch (JSONException impossible) {
+                    Log.w(TAG, "track " + id + ": unreadable failure", impossible);
+                }
+            }
+
+            @Override
+            public void rows(String id, int run, boolean forward, String rowsJson, double reachedMs) {
+                try {
+                    JSObject event = new JSObject();
+                    event.put("jobId", id);
+                    event.put("run", run);
+                    event.put("direction", forward ? "forward" : "backward");
+                    event.put("rows", new JSArray(rowsJson));
+                    event.put("reachedMs", reachedMs);
+                    notifyListeners("trackRows", event);
+                } catch (JSONException impossible) {
+                    Log.w(TAG, "track " + id + ": unreadable rows", impossible);
+                }
+            }
+        };
+        TrackEvents.listen(sink);
+        work.execute(jobs::prune);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        // A new activity's plugin may listen already: the old one is destroyed after the new one loads.
+        TrackEvents.unlisten(sink);
+        work.shutdown();
+        jobs.close();
+    }
+
+    @PluginMethod
+    public void isAvailable(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("available", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void track(PluginCall call) {
+        Context context = getContext();
+        work.execute(() -> {
+            TrackRequest request;
+            try {
+                request = TrackRequest.parse(call.getData(), (video) -> VideoFile.durationMs(context, video));
+            } catch (TrackRequest.Refusal refusal) {
+                call.reject(refusal.getMessage(), refusal.code);
+                return;
+            }
+            try {
+                JSObject result = new JSObject();
+                result.put("jobId", jobs.add(request));
+                call.resolve(result);
+            } catch (Exception error) {
+                call.reject("The track could not be started: " + error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void getJob(PluginCall call) {
+        String id = call.getString("jobId");
+        if (id == null) {
+            call.reject("jobId is required", "invalid-options");
+            return;
+        }
+        work.execute(() -> {
+            try {
+                call.resolve(JSObject.fromJSONObject(jobs.job(id)));
+            } catch (Exception error) {
+                call.reject("The job could not be read: " + error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cancel(PluginCall call) {
+        String id = call.getString("jobId");
+        if (id == null) {
+            call.reject("jobId is required", "invalid-options");
+            return;
+        }
+        work.execute(() -> {
+            try {
+                jobs.cancel(id);
+                call.resolve();
+            } catch (Exception error) {
+                call.reject("The job could not be cancelled: " + error.getMessage(), error);
+            }
+        });
+    }
+}

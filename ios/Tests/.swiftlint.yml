@@ -1,0 +1,14 @@
+# Tests fail loudly on a nil or a throw, which is what these rules guard against in the plugin
+# itself, and a test's name and expected values may run long.
+disabled_rules:
+  - force_unwrapping
+  - unowned_variable_capture
+  - type_body_length
+  - function_body_length
+  - large_tuple
+line_length:
+  warning: 180
+  ignores_function_declarations: true
+  ignores_comments: true
+  ignores_interpolated_strings: true
+  ignores_urls: true

@@ -1,0 +1,136 @@
+package io.github.sandman92.videoobjecttracking;
+
+/**
+ * One sampled frame of a track: its time, where the box or each point is, and the tracker's
+ * score. A row with nothing tracked is the {@code lost} row that ends a side. Plain Java, so it
+ * runs under JUnit.
+ */
+final class TrackRow {
+
+    /** Presentation time, microseconds. */
+    final long timeUs;
+    final boolean isBox;
+    /**
+     * Normalised to the frame as shown, from the top left: {@code [x, y, width, height]} for a
+     * box, {@code [x0, y0, …]} for points. A lost point's values are unset.
+     */
+    final float[] values;
+    /** Per point (a box has one): whether it is followed on this frame. */
+    final boolean[] tracked;
+    /** 0–1; 0 when nothing is tracked. */
+    final float confidence;
+
+    private TrackRow(long timeUs, boolean isBox, float[] values, boolean[] tracked, float confidence) {
+        this.timeUs = timeUs;
+        this.isBox = isBox;
+        this.values = values;
+        this.tracked = tracked;
+        this.confidence = confidence;
+    }
+
+    /** The row for {@code tracker} as it stands on the frame at {@code timeUs}, {@code width × height} pixels. */
+    static TrackRow of(SubjectTracker tracker, long timeUs, int width, int height) {
+        int count = tracker.count();
+        boolean[] tracked = new boolean[count];
+        float[] values;
+        if (tracker.isBox) {
+            tracked[0] = tracker.alive(0);
+            float w = tracker.boxWidth();
+            float h = tracker.boxHeight();
+            // Pixel centres sit half a pixel in from the edges normalised coordinates count from.
+            values = new float[] { (tracker.x(0) - w / 2 + 0.5f) / width, (tracker.y(0) - h / 2 + 0.5f) / height, w / width, h / height };
+        } else {
+            values = new float[2 * count];
+            for (int i = 0; i < count; i++) {
+                tracked[i] = tracker.alive(i);
+                values[2 * i] = (tracker.x(i) + 0.5f) / width;
+                values[2 * i + 1] = (tracker.y(i) + 0.5f) / height;
+            }
+        }
+        return new TrackRow(timeUs, tracker.isBox, values, tracked, tracker.anyAlive() ? tracker.confidence() : 0f);
+    }
+
+    boolean anyTracked() {
+        for (boolean t : tracked) if (t) return true;
+        return false;
+    }
+
+    /** {@code value} to {@code digits} decimal places, trailing zeros dropped, as JSON. */
+    static void number(StringBuilder out, double value, int digits) {
+        long scale = 1;
+        for (int i = 0; i < digits; i++) scale *= 10;
+        long n = Math.round(value * scale);
+        if (n < 0) {
+            out.append('-');
+            n = -n;
+        }
+        out.append(n / scale);
+        long frac = n % scale;
+        if (frac == 0) return;
+        StringBuilder digitsOut = new StringBuilder(Long.toString(frac));
+        while (digitsOut.length() < digits) digitsOut.insert(0, '0');
+        int end = digitsOut.length();
+        while (digitsOut.charAt(end - 1) == '0') end--;
+        out.append('.').append(digitsOut, 0, end);
+    }
+
+    /** Positions to a 100,000th of the frame. */
+    private static final int SPACE_DIGITS = 5;
+
+    /** Milliseconds, to the microsecond. */
+    static void timeMs(StringBuilder out, long timeUs) {
+        number(out, timeUs / 1e3, 3);
+    }
+
+    /** The row as the {@code TrackRow} of the plugin's API. */
+    void appendJson(StringBuilder out) {
+        boolean any = anyTracked();
+        out.append("{\"timeMs\":");
+        timeMs(out, timeUs);
+        out.append(",\"state\":\"")
+            .append(any ? "tracked" : "lost")
+            .append("\",\"confidence\":");
+        number(out, confidence, 3);
+        if (isBox) {
+            if (any) {
+                out.append(",\"box\":{\"x\":");
+                number(out, values[0], SPACE_DIGITS);
+                out.append(",\"y\":");
+                number(out, values[1], SPACE_DIGITS);
+                out.append(",\"width\":");
+                number(out, values[2], SPACE_DIGITS);
+                out.append(",\"height\":");
+                number(out, values[3], SPACE_DIGITS);
+                out.append('}');
+            }
+        } else {
+            out.append(",\"points\":[");
+            for (int i = 0; i < tracked.length; i++) {
+                if (i > 0) out.append(',');
+                if (tracked[i]) {
+                    out.append("{\"state\":\"tracked\",\"x\":");
+                    number(out, values[2 * i], SPACE_DIGITS);
+                    out.append(",\"y\":");
+                    number(out, values[2 * i + 1], SPACE_DIGITS);
+                    out.append('}');
+                } else {
+                    out.append("{\"state\":\"lost\"}");
+                }
+            }
+            out.append(']');
+        }
+        out.append('}');
+    }
+
+    /** {@code rows} as a JSON array, in the order given. */
+    static String json(Iterable<TrackRow> rows) {
+        StringBuilder out = new StringBuilder("[");
+        boolean first = true;
+        for (TrackRow row : rows) {
+            if (!first) out.append(',');
+            first = false;
+            row.appendJson(out);
+        }
+        return out.append(']').toString();
+    }
+}
