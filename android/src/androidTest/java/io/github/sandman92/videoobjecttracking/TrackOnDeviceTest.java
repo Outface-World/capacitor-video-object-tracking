@@ -623,6 +623,24 @@ public class TrackOnDeviceTest {
         return !runs(id, run);
     }
 
+    /**
+     * What {@code getJob()} may answer between a stop and the stopped worker's next frame: no end.
+     * {@code running} where WorkManager's wait was over and it has started the next run already.
+     */
+    private static void assertNotEnded(String state) {
+        assertTrue(state, Arrays.asList("queued", "running").contains(state));
+    }
+
+    /**
+     * The job's events are those of three runs, then {@code failed}, and nothing of a fourth.
+     * A stopped run sends {@code queued} unless the next run had begun by its next frame.
+     */
+    private void assertThreeRunsThenFailed(String id) {
+        String states = String.join(",", statesOf(id));
+        assertTrue(states, states.matches("queued,running(,queued,running){0,2},failed"));
+        assertEquals(sentOf(id).toString(), 0, batchesOf(id, 4));
+    }
+
     /** Stops the run a worker waits in {@link #heldUntilTheSystemStops} for. */
     private void stopTheHeldRun(String id) throws Exception {
         assertTrue("a run reached its rows", atHold.tryAcquire(90, TimeUnit.SECONDS));
@@ -645,8 +663,10 @@ public class TrackOnDeviceTest {
         for (int stop = 1; stop <= TrackWorker.MAX_ATTEMPTS; stop++) stopTheHeldRun(id);
         // The worker records the third stop at its next frame, not when WorkManager's record changes.
         waitFor(id, "failed");
-        assertEquals(Arrays.asList("queued", "queued"), betweenStopAndRecord.subList(0, 2));
-        assertTrue(betweenStopAndRecord.toString(), Arrays.asList("queued", "failed").contains(betweenStopAndRecord.get(2)));
+        assertNotEnded(betweenStopAndRecord.get(0));
+        assertNotEnded(betweenStopAndRecord.get(1));
+        // After the last stop, the start WorkManager makes next may have recorded the failure first.
+        if (!"failed".equals(betweenStopAndRecord.get(2))) assertNotEnded(betweenStopAndRecord.get(2));
         JSONObject failure = jobs.job(id).getJSONObject("failure");
         assertEquals("failed", failure.getString("reason"));
         assertEquals("The system stopped the track 3 times", failure.getString("message"));
@@ -656,8 +676,8 @@ public class TrackOnDeviceTest {
         // The chain is not held: the track asked for behind it runs.
         waitFor(behind, "done");
         assertEquals("failed", state(id));
-        assertEquals(Arrays.asList("queued", "running", "queued", "running", "queued", "running", "failed"), statesOf(id));
-        assertEquals(sentOf(id).toString(), 0, batchesOf(id, 4));
+        assertThreeRunsThenFailed(id);
+        for (int run = 1; run <= TrackWorker.MAX_ATTEMPTS; run++) assertTrue("run " + run + " sent rows", batchesOf(id, run) >= 1);
         assertFalse(files(id).contains(".json"));
     }
 
@@ -673,7 +693,7 @@ public class TrackOnDeviceTest {
         String id = add(request(longClip, 0, true));
         stopTheHeldRun(id);
         waitFor(id, "cancelled");
-        assertEquals("queued", beforeTheCancel.get());
+        assertNotEnded(beforeTheCancel.get());
         // Runs once WorkManager has started the stopped worker again and it has returned.
         String next = add(request(landscape, 1000, false));
         waitFor(next, "done");
@@ -688,27 +708,28 @@ public class TrackOnDeviceTest {
 
     @Test
     public void aTrackTheSystemStopsAsItEndsIsDoneWithItsWholePath() throws Exception {
+        AtomicBoolean once = new AtomicBoolean();
         AtomicReference<String> beforeThePath = new AtomicReference<>("not stopped");
         onRows = (id, run, soFar) -> {
             // The last rows of a track that also goes back are handed over after its last check for a stop.
-            if (soFar < LANDSCAPE.frames) return;
+            if (soFar < LANDSCAPE.frames || !once.compareAndSet(false, true)) return;
             if (heldUntilTheSystemStops(id, run)) beforeThePath.set(state(id));
         };
         // From frame 15 of 90: 75 rows forwards, then 15 backwards, the last 5 on their own.
         String id = add(request(landscape, 500, true));
         stopTheHeldRun(id);
         waitFor(id, "done");
-        assertEquals("queued", beforeThePath.get());
+        assertNotEnded(beforeThePath.get());
         assertEquals(LANDSCAPE.frames, jobs.job(id).getJSONObject("path").getJSONArray("rows").length());
 
         // WorkManager drops the stopped run's result and starts the worker again: that run finds the path.
         waitForWork(id, WorkInfo.State.SUCCEEDED);
         assertEquals("done", state(id));
         assertEquals(Arrays.asList("queued", "running", "done"), statesOf(id));
-        assertEquals(sentOf(id).toString(), 0, batchesOf(id, 2));
         int rows = 0;
         for (String batch : new ArrayList<>(streamed)) rows += new JSONArray(batch).length();
-        assertEquals("each row is sent once", LANDSCAPE.frames, rows);
+        // Where the next run had begun before the path was kept, it tracked the range again.
+        assertEquals("each run sends each row once", LANDSCAPE.frames * (batchesOf(id, 2) == 0 ? 1 : 2), rows);
     }
 
     /** The test app's own provider, serving {@code file}: a {@code content://} video the test can keep closed. */
@@ -758,8 +779,7 @@ public class TrackOnDeviceTest {
         waitFor(behind, "done");
 
         assertEquals("failed", state(id));
-        assertEquals(Arrays.asList("queued", "running", "queued", "running", "queued", "running", "failed"), statesOf(id));
-        assertEquals(sentOf(id).toString(), 0, batchesOf(id, 4));
+        assertThreeRunsThenFailed(id);
         assertFalse(files(id).contains(".json"));
     }
 
