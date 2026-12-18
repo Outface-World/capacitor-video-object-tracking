@@ -214,7 +214,8 @@ model run one at a time in the order made, and a slow model holds up only its ow
   with the runner.
 - **iOS: where it runs.** A `.mlpackage` is compiled with `MLModel.compileModel` into the caches
   directory, named by a hash of its path and its `Manifest.json`'s modification time, so a model
-  changed in place is compiled again. A `.mlmodelc` loads as it is. The model is loaded with
+  changed in place is compiled again, and the copy compiled from the earlier version at that path
+  is removed. A `.mlmodelc` loads as it is. The model is loaded with
   `computeUnits = .all`. From iOS 17.4 `MLComputePlan` says which devices the plan uses for the
   model's operations, and that is what `runsOn` reports.
 - **The device.** `DeviceInfo` reads the model and memory from the system. Android names the chip

@@ -1,3 +1,4 @@
+import CoreML
 import XCTest
 @testable import VideoObjectTrackingCore
 
@@ -132,6 +133,47 @@ final class ModelRunTests: XCTestCase {
         XCTAssertEqual(kept.count, 1)
         _ = try load(["path": "models/ios/bright.mlpackage"])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: caches.path), kept)
+    }
+
+    func testACompiledModelLoadsByItsPathAndFindsWhatItsPackageFinds() throws {
+        let package = try model("bright.mlpackage", how: "npm run models:check")
+        let made = try MLModel.compileModel(at: package)
+        let compiled = caches.appendingPathComponent("compiled/bright.mlmodelc")
+        try FileManager.default.createDirectory(at: compiled.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: made, to: compiled)
+        let loaded = try load(["path": compiled.path])
+        XCTAssertEqual(loaded.description, ModelDescription(outputType: "yolox", labels: ["bright", "dark"],
+                                                            inputWidth: 416, inputHeight: 416))
+        let fromPackage = try load(["path": "models/ios/bright.mlpackage"])
+        for (one, other) in zip(try detections(loaded), try detections(fromPackage)) {
+            XCTAssertFalse(one.found.isEmpty, "\(one.clip) at \(one.timeMs) ms")
+            XCTAssertEqual(one.found.count, other.found.count, "\(one.clip) at \(one.timeMs) ms")
+        }
+    }
+
+    func testANewVersionOfAPackageReplacesItsCompiledCopy() throws {
+        let package = try model("bright.mlpackage", how: "npm run models:check")
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("model-run-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let copy = work.appendingPathComponent("bright.mlpackage")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: package, to: copy)
+        func kept() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: caches.path).sorted() }
+
+        let first = try load(["path": copy.path])
+        let before = try kept()
+        XCTAssertEqual(before.count, 1)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)],
+                                              ofItemAtPath: copy.appendingPathComponent("Manifest.json").path)
+        _ = try load(["path": copy.path])
+        let after = try kept()
+        XCTAssertEqual(after.count, 1)
+        XCTAssertNotEqual(after, before)
+        // The model loaded from the removed copy still runs.
+        XCTAssertNoThrow(try models.benchmark(first))
+        // Another path keeps a copy of its own.
+        _ = try load(["path": "models/ios/bright.mlpackage"])
+        XCTAssertEqual(try kept().count, 2)
     }
 
     func testADescriptionReplacesTheMetadataAndAMismatchIsRefused() throws {

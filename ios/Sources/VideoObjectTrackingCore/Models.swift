@@ -210,14 +210,14 @@ public final class Models {
         return entry
     }
 
-    /// A `.mlpackage` compiled once and kept, by its path and the time it last changed.
+    /// A `.mlpackage` compiled once and kept, by its path and the time it last changed. The copy
+    /// kept for an earlier version at the same path is removed.
     private func compile(_ url: URL) throws -> URL {
         let manifest = url.appendingPathComponent("Manifest.json")
         let changed = (try? FileManager.default.attributesOfItem(atPath: manifest.path)[.modificationDate] as? Date)?
             .timeIntervalSince1970 ?? 0
-        let key = SHA256.hash(data: Data("\(url.standardizedFileURL.path)|\(changed)".utf8))
-            .map { String(format: "%02x", $0) }.joined()
-        let kept = caches.appendingPathComponent("\(key).mlmodelc")
+        let path = SHA256.hash(data: Data(url.standardizedFileURL.path.utf8)).map { String(format: "%02x", $0) }.joined()
+        let kept = caches.appendingPathComponent("\(path)-\(Int64((changed * 1000).rounded())).mlmodelc")
         if FileManager.default.fileExists(atPath: kept.path) { return kept }
         let made: URL
         do {
@@ -231,6 +231,11 @@ public final class Models {
         } catch {
             // Another load of the same package kept its copy first, or the cache cannot be written.
             return FileManager.default.fileExists(atPath: kept.path) ? kept : made
+        }
+        // A model still loaded from an earlier copy keeps running: Core ML has read it already.
+        let copies = (try? FileManager.default.contentsOfDirectory(atPath: caches.path)) ?? []
+        for name in copies where name.hasPrefix("\(path)-") && name != kept.lastPathComponent {
+            try? FileManager.default.removeItem(at: caches.appendingPathComponent(name))
         }
         return kept
     }
