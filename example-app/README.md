@@ -2,14 +2,40 @@
 
 A small Capacitor 8 app for trying the plugin on a device, an emulator or a simulator.
 
-1. **Pick a video** from the device, or **Use the generated clip**.
+The line under the buttons is what `deviceInfo()` answers.
+
+1. **Pick a video** from the device, **Use the generated clip** or **Use the object clip**.
 2. Pause on a frame. Choose **Box** and drag a box round the subject, or choose **Points** and tap
    up to three points on it. **Clear** starts again.
 3. **Track** starts a streaming track from that frame. The bar shows its progress and **Cancel**
    stops it.
 4. Play the video. The box or the points are drawn over it from the rows that have arrived; the
    part before the start frame fills in after the part that follows it.
-5. The line at the bottom says how long a finished track took, or why a track failed.
+5. The line at the bottom says how long a finished track took, or why a track failed. A refused
+   call shows its code and reason there.
+
+To detect:
+
+1. Choose the test model or the stand-in and **Load** it, or **Pick a model file**. The line under
+   the buttons says what the model is and what runs it.
+2. **Benchmark** runs the model alone and shows the median time of a run.
+3. Pause on a frame and **Detect**. The boxes found are drawn with their label and confidence, and
+   the line says how long `detect()` took.
+4. Tap a box to track it from the frame `detect()` used. The finished track names the label.
+
+## The models
+
+The app loads models from its web assets: `src/public/models/` becomes `public/models/` in the
+app's bundle. Neither model is committed. From the repository's root:
+
+- `npm run models:fetch` puts the test model there, `yolox_nano.tflite` and
+  `yolox_nano.mlpackage`.
+- `npm run models:check` puts the stand-in there, `bright.tflite` and `bright.mlpackage`. It is
+  not trained: it finds bright patches on a dark ground, with the labels `bright` and `dark`, and
+  finds the chair of the object clip as several boxes. It needs no download.
+
+Run `npm run sync` again after either. On iOS, **Pick a model file** takes a `.mlpackage` or
+`.mlmodelc` that the Files app shows as one item.
 
 ## Run it
 
@@ -42,4 +68,10 @@ a box round the card, and again with three points on it.
 
 - `@capawesome/capacitor-file-picker` to pick a video. It returns a content URI on Android and a
   file path on iOS, and `track()` takes either.
-- `@capacitor/filesystem` to copy the generated clip to a file.
+- `@capacitor/filesystem` to copy the clips to files.
+
+## The object clip
+
+`npm run fixtures:object` at the root makes the clip from `test-fixtures/object/`: a chair cut out
+of a photograph, moving over a generated background. The app copies it as it copies the generated
+clip.

@@ -27,6 +27,7 @@
         margin: 8px 0;
       }
       button,
+      select,
       label.choice {
         font: inherit;
         min-height: 44px;
@@ -81,6 +82,10 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      .line {
+        font-size: 0.875rem;
+        margin: 4px 0;
+      }
       #status.failure {
         color: #d33;
       }
@@ -94,7 +99,20 @@
     <div class="row">
       <button id="pick">Pick a video</button>
       <button id="clip">Use the generated clip</button>
+      <button id="object">Use the object clip</button>
     </div>
+    <div class="row">
+      <select id="model" aria-label="Model">
+        <option value="yolox_nano">Test model (YOLOX-Nano)</option>
+        <option value="bright">Stand-in (bright patches)</option>
+      </select>
+      <button id="load">Load</button>
+      <button id="pick-model">Pick a model file</button>
+      <button id="benchmark" disabled>Benchmark</button>
+    </div>
+    <p id="device" class="line"></p>
+    <p id="loaded" class="line"></p>
+    <p id="timed" class="line"></p>
     <div id="player" hidden>
       <div id="stage">
         <video id="video" playsinline muted preload="auto"></video>
@@ -109,6 +127,7 @@
         <label class="choice"><input type="radio" name="mode" value="box" checked />Box</label>
         <label class="choice"><input type="radio" name="mode" value="points" />Points</label>
         <button id="clear" disabled>Clear</button>
+        <button id="detect" disabled>Detect</button>
       </div>
       <div class="row">
         <button id="track" class="primary" disabled>Track</button>

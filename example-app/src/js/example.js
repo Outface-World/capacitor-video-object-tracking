@@ -4,8 +4,11 @@ import { FilePicker } from '@capawesome/capacitor-file-picker';
 import { VideoObjectTracking } from 'capacitor-video-object-tracking';
 
 import clipUrl from '../assets/clip.mp4?url';
+import objectUrl from '../../../test-fixtures/object/object.mp4?url';
 
-const HINT = 'Pause, then draw a box or tap up to three points.';
+const HINT = 'Pause, then draw a box or tap up to three points, or load a model and detect.';
+/** What a model in the app's bundle is: Core ML on iOS, LiteRT on Android. */
+const MODEL_TYPE = Capacitor.getPlatform() === 'ios' ? 'mlpackage' : 'tflite';
 const $ = (id) => document.getElementById(id);
 const video = $('video');
 const overlay = $('overlay');
@@ -13,8 +16,15 @@ const pen = overlay.getContext('2d');
 
 /** The file the plugin reads: a path or a content URI. */
 let file;
-/** What the user drew on the paused frame: `{ box }` or `{ points }`, in fractions of the frame. */
+/**
+ * The subject on the paused frame: `{ box }` or `{ points }` drawn, in fractions of the frame, or
+ * `{ subject }`, a detection tapped.
+ */
 let subject;
+/** The loaded model: what `loadModel()` answered, and the model's name. */
+let model;
+/** What `detect()` answered for the paused frame. */
+let found;
 /** The track under way or last finished: `{ id, run, started, state, rows }`, rows in time order. */
 let job;
 /** A box being dragged out, in fractions of the frame. */
@@ -27,6 +37,10 @@ function say(text, failure = false) {
 
 function mode() {
   return document.querySelector('input[name="mode"]:checked').value;
+}
+
+function refused(error) {
+  say(`Refused (${error.code}): ${error.message}`, true);
 }
 
 function busy() {
@@ -46,6 +60,8 @@ function release() {
 function refresh() {
   $('clear').disabled = !subject || busy();
   $('track').disabled = !subject || !file || busy();
+  $('detect').disabled = !model || !file || busy();
+  $('benchmark').disabled = !model;
   $('cancel').disabled = !busy();
   $('play').textContent = video.paused ? 'Play' : 'Pause';
 }
@@ -56,6 +72,7 @@ function show(src, path) {
   release();
   file = path;
   subject = undefined;
+  found = undefined;
   $('player').hidden = false;
   video.src = src;
   video.load();
@@ -63,10 +80,9 @@ function show(src, path) {
   refresh();
 }
 
-/** Copies the bundled clip to a file, since the plugin reads files and a web asset is not one. */
-async function clipFile() {
-  const name = 'generated-clip.mp4';
-  const bytes = new Uint8Array(await (await fetch(clipUrl)).arrayBuffer());
+/** Copies a bundled clip to a file, since the plugin reads files and a web asset is not one. */
+async function clipFile(url, name) {
+  const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
   const stat = await Filesystem.stat({ path: name, directory: Directory.Cache }).catch(() => undefined);
   if (!stat || stat.size !== bytes.length) {
     // A multiple of three bytes at a time, so each piece is base64 with no padding inside the file.
@@ -81,14 +97,19 @@ async function clipFile() {
   return (await Filesystem.getUri({ path: name, directory: Directory.Cache })).uri;
 }
 
-$('clip').addEventListener('click', async () => {
-  try {
-    say('Copying the generated clip…');
-    show(clipUrl, await clipFile());
-  } catch (error) {
-    say(`The clip could not be copied: ${error.message}`, true);
-  }
-});
+for (const [button, url, name] of [
+  ['clip', clipUrl, 'generated-clip.mp4'],
+  ['object', objectUrl, 'object-clip.mp4'],
+]) {
+  $(button).addEventListener('click', async () => {
+    try {
+      say('Copying the clip…');
+      show(url, await clipFile(url, name));
+    } catch (error) {
+      say(`The clip could not be copied: ${error.message}`, true);
+    }
+  });
+}
 
 $('pick').addEventListener('click', async () => {
   try {
@@ -100,11 +121,103 @@ $('pick').addEventListener('click', async () => {
 });
 
 $('play').addEventListener('click', () => (video.paused ? video.play() : video.pause()));
+/** Forgets the detections, and a detection chosen as the subject, once the frame changes. */
+function leaveFrame() {
+  found = undefined;
+  if (subject?.subject) subject = undefined;
+  refresh();
+}
+
 $('seek').addEventListener('input', () => {
+  leaveFrame();
   if (video.duration) video.currentTime = Number($('seek').value) * video.duration;
 });
 for (const event of ['play', 'pause', 'ended']) video.addEventListener(event, refresh);
+video.addEventListener('play', leaveFrame);
 video.addEventListener('error', () => say('The WebView cannot play this file.', true));
+
+// The model
+
+async function load(path, name) {
+  if (model) VideoObjectTracking.unloadModel({ modelId: model.modelId }).catch(() => {});
+  model = undefined;
+  found = undefined;
+  $('loaded').textContent = '';
+  $('timed').textContent = '';
+  refresh();
+  say(`Loading ${name}…`);
+  try {
+    const loaded = await VideoObjectTracking.loadModel({ path });
+    model = { ...loaded, name };
+    const { labels, inputSize } = loaded.description;
+    $('loaded').textContent =
+      `${name}: ${labels.length} labels, ${inputSize.width} × ${inputSize.height}, ` +
+      `runs on ${loaded.runsOn.join(', ')}.`;
+    say(file ? 'Pause on a frame and detect.' : 'Pick a video or use a clip.');
+  } catch (error) {
+    refused(error);
+  }
+  refresh();
+}
+
+$('load').addEventListener('click', () => {
+  const choice = $('model').selectedOptions[0];
+  load(`public/models/${choice.value}.${MODEL_TYPE}`, choice.textContent);
+});
+
+$('pick-model').addEventListener('click', async () => {
+  try {
+    const { files } = await FilePicker.pickFiles({ limit: 1 });
+    if (files[0]?.path) load(files[0].path, files[0].name);
+  } catch (error) {
+    if (!/cancel/i.test(error.message)) say(`No model was picked: ${error.message}`, true);
+  }
+});
+
+$('benchmark').addEventListener('click', async () => {
+  say('Benchmarking…');
+  try {
+    const { medianMs, runs, warmUpRuns, runsOn } = await VideoObjectTracking.benchmark({ modelId: model.modelId });
+    $('timed').textContent =
+      `Benchmark: ${medianMs.toFixed(1)} ms, the median of ${runs} runs ` +
+      `after ${warmUpRuns} to warm up, on ${runsOn.join(', ')}.`;
+    say('Benchmarked.');
+  } catch (error) {
+    refused(error);
+  }
+});
+
+$('detect').addEventListener('click', async () => {
+  video.pause();
+  subject = undefined;
+  release();
+  found = undefined;
+  say('Detecting…');
+  const asked = performance.now();
+  try {
+    const result = await VideoObjectTracking.detect({
+      modelId: model.modelId,
+      video: file,
+      timeMs: Math.round(video.currentTime * 1000),
+    });
+    const tookMs = performance.now() - asked;
+    found = result;
+    $('timed').textContent = `Detect: ${tookMs.toFixed(0)} ms on the frame at ${result.timeMs} ms.`;
+    const count = result.detections.length;
+    say(count ? `${count} found. Tap one to track it.` : 'Nothing found on this frame.');
+  } catch (error) {
+    refused(error);
+  }
+  refresh();
+});
+
+/** The detection under a touch: the smallest box that holds it. */
+function detectionAt(at) {
+  const holding = (found?.detections ?? []).filter(
+    ({ box }) => at.x >= box.x && at.x <= box.x + box.width && at.y >= box.y && at.y <= box.y + box.height,
+  );
+  return holding.sort((a, b) => a.box.width * a.box.height - b.box.width * b.box.height)[0];
+}
 
 // Drawing the subject
 
@@ -126,10 +239,17 @@ function boxOf(from, to) {
 overlay.addEventListener('pointerdown', (event) => {
   if (busy() || !file) return;
   video.pause();
-  // After a track, a touch starts a new subject.
-  if (job) subject = undefined;
-  release();
   const at = place(event);
+  const tapped = detectionAt(at);
+  if (tapped) {
+    subject = { subject: tapped };
+    startTrack(found.timeMs);
+    return;
+  }
+  found = undefined;
+  // After a track, or after a detection was tapped, a touch starts a new subject.
+  if (job || subject?.subject) subject = undefined;
+  release();
   if (mode() === 'box') {
     overlay.setPointerCapture(event.pointerId);
     drag = { from: at, to: at };
@@ -173,27 +293,28 @@ for (const input of document.querySelectorAll('input[name="mode"]'))
 
 // The track
 
-$('track').addEventListener('click', async () => {
+/** Tracks the subject from `startTimeMs`: the paused frame's time, or the time `detect()` gave. */
+async function startTrack(startTimeMs) {
   video.pause();
   // The last track's path is kept until it is released.
   release();
   const started = performance.now();
   try {
-    const { jobId } = await VideoObjectTracking.track({
-      video: file,
-      startTimeMs: Math.round(video.currentTime * 1000),
-      stream: true,
-      ...subject,
-    });
+    const { jobId } = await VideoObjectTracking.track({ video: file, startTimeMs, stream: true, ...subject });
     job = { id: jobId, run: 0, started, state: 'queued', rows: [] };
     $('progress').value = 0;
     $('state').textContent = 'queued';
     say('Tracking. Play the video to watch it.');
   } catch (error) {
     // A refusal: the options were wrong, and no job was made.
-    say(`Refused (${error.code}): ${error.message}`, true);
+    refused(error);
   }
   refresh();
+}
+
+$('track').addEventListener('click', () => {
+  const at = subject?.subject ? found?.timeMs : undefined;
+  startTrack(at ?? Math.round(video.currentTime * 1000));
 });
 
 $('cancel').addEventListener('click', async () => {
@@ -218,20 +339,22 @@ VideoObjectTracking.addListener('trackRows', (event) => {
 });
 
 /** Shows a job's state, from a `trackProgress` event or from `getJob()`. */
-async function settle({ state, progress, failure, path }) {
+async function settle({ state, progress, failure, path, label }) {
   const settling = job;
   const ended = !busy();
   settling.state = state;
   $('progress').value = progress;
   $('state').textContent = state === 'running' ? `${Math.round(progress * 100)} %` : state;
   if (state === 'done') {
-    // The finished path, whole, in place of the batches that streamed in.
-    const rows = (path ?? (await VideoObjectTracking.getJob({ jobId: settling.id })).path)?.rows;
+    // The finished path, whole, in place of the batches that streamed in, and the detection's label.
+    const answer = path ? { path, label } : await VideoObjectTracking.getJob({ jobId: settling.id });
     // A touch on the frame meanwhile released this job.
     if (job !== settling) return;
-    if (rows) settling.rows = rows;
+    if (answer.path?.rows) settling.rows = answer.path.rows;
     if (!ended) {
-      say(`Tracked in ${((performance.now() - settling.started) / 1000).toFixed(1)} s (${settling.rows.length} rows).`);
+      const what = answer.label ? `${answer.label} tracked` : 'Tracked';
+      const took = ((performance.now() - settling.started) / 1000).toFixed(1);
+      say(`${what} in ${took} s (${settling.rows.length} rows).`);
     }
   } else if (state === 'failed') {
     say(failure?.message ?? 'The track failed.', true);
@@ -277,6 +400,22 @@ function drawBox(box, colour) {
   pen.strokeRect(box.x * overlay.width, box.y * overlay.height, box.width * overlay.width, box.height * overlay.height);
 }
 
+function drawDetection({ box, label, confidence }) {
+  drawBox(box, '#30d5c8');
+  const text = `${label} ${Math.round(confidence * 100)} %`;
+  pen.font = `${14 * devicePixelRatio}px system-ui, sans-serif`;
+  const height = 20 * devicePixelRatio;
+  const width = pen.measureText(text).width + 8 * devicePixelRatio;
+  const x = box.x * overlay.width;
+  // Above the box, or inside its top edge when the box touches the top of the frame.
+  const y = Math.max(0, box.y * overlay.height - height);
+  pen.fillStyle = '#30d5c8';
+  pen.fillRect(x, y, width, height);
+  pen.fillStyle = '#000';
+  pen.textBaseline = 'middle';
+  pen.fillText(text, x + 4 * devicePixelRatio, y + height / 2);
+}
+
 function drawPoint(point, colour) {
   pen.fillStyle = colour;
   pen.strokeStyle = '#000';
@@ -300,7 +439,8 @@ function draw() {
   // What was drawn by hand shows until rows cover this frame.
   if (!row && !job?.rows.length) {
     if (drag) drawBox(boxOf(drag.from, drag.to), '#fff');
-    else if (subject?.box) drawBox(subject.box, '#fff');
+    else if (subject?.box ?? subject?.subject) drawBox(subject.box ?? subject.subject.box, '#fff');
+    else for (const detection of found?.detections ?? []) drawDetection(detection);
     for (const point of subject?.points ?? []) drawPoint(point, '#fff');
   }
 
@@ -312,9 +452,18 @@ function draw() {
 }
 requestAnimationFrame(draw);
 
+/** One line for `deviceInfo()`'s answer. */
+function describe({ platform, model: name, chip, memoryBytes, osVersion, accelerators }) {
+  const system = `${platform === 'ios' ? 'iOS' : 'Android'} ${osVersion}`;
+  const memory = `${(memoryBytes / 2 ** 30).toFixed(1)} GB`;
+  const states = accelerators.map(({ accelerator, state }) => `${accelerator} ${state}`).join(', ');
+  return [name, chip, memory, system, states].filter(Boolean).join(' · ');
+}
+
 const { available } = await VideoObjectTracking.isAvailable();
-if (!available) {
-  $('pick').disabled = true;
-  $('clip').disabled = true;
+if (available) {
+  $('device').textContent = describe(await VideoObjectTracking.deviceInfo());
+} else {
+  for (const id of ['pick', 'clip', 'object', 'load', 'pick-model']) $(id).disabled = true;
   say('The plugin runs on Android and iOS only.', true);
 }

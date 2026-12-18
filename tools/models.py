@@ -19,7 +19,8 @@ so a second run converts nothing.
 
 `check` converts a stand-in with YOLOX's tensors and no checkpoint, checks both files
 (`tools/test_models.py`), and writes them as `models/android/bright.tflite` and
-`models/ios/bright.mlpackage` for the on-device tests.
+`models/ios/bright.mlpackage` for the on-device tests, and beside the test model in the example
+app.
 
 The first run makes a virtual environment in `tools/.venv` from `tools/requirements.txt`, whose
 versions are pinned, and runs again inside it. Python 3.12 on macOS or Linux.
@@ -41,6 +42,7 @@ TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parent
 VENV = TOOLS / ".venv"
 CACHE = ROOT / "models" / "cache"
+EXAMPLE_MODELS = ROOT / "example-app" / "src" / "public" / "models"
 ENTRY = "detector"
 
 # YOLOX's sizes: depth and width multipliers, and whether its convolutions are depthwise.
@@ -341,6 +343,12 @@ def place(made, targets):
         (shutil.copytree if made.is_dir() else shutil.copyfile)(made, target)
 
 
+def place_both(made, name):
+    """Puts `name`'s two files where the on-device tests and the example app read them."""
+    for platform, suffix in (("android", ".tflite"), ("ios", ".mlpackage")):
+        place(made / f"{name}{suffix}", [ROOT / "models" / platform / f"{name}{suffix}", EXAMPLE_MODELS / f"{name}{suffix}"])
+
+
 def fetch(sources):
     test = sources["testModel"]
     checkpoint = download(test["checkpoint"])
@@ -353,10 +361,8 @@ def fetch(sources):
     name = test["name"]
     if not (made / f"{name}.tflite").exists() or not (made / f"{name}.mlpackage").exists():
         convert(checkpoint, test["variant"], COCO, (test["inputSize"], test["inputSize"]), made, name, source_dir)
-    public = ROOT / "example-app" / "src" / "public" / "models"
-    place(made / f"{name}.tflite", [ROOT / "models" / "android" / f"{name}.tflite", public / f"{name}.tflite"])
-    place(made / f"{name}.mlpackage", [ROOT / "models" / "ios" / f"{name}.mlpackage", public / f"{name}.mlpackage"])
-    print(f"The test model is in {ROOT / 'models'} and {public}")
+    place_both(made, name)
+    print(f"The test model is in {ROOT / 'models'} and {EXAMPLE_MODELS}")
 
 
 def main():
@@ -384,9 +390,8 @@ def main():
             sys.exit(tested.returncode)
         made = CACHE / "stand-in"
         subprocess.run([sys.executable, "-I", str(TOOLS / "test_models.py"), "--keep", str(made)], check=True)
-        place(made / "bright.tflite", [ROOT / "models" / "android" / "bright.tflite"])
-        place(made / "bright.mlpackage", [ROOT / "models" / "ios" / "bright.mlpackage"])
-        print(f"The stand-in is in {ROOT / 'models'}, for the on-device tests")
+        place_both(made, "bright")
+        print(f"The stand-in is in {ROOT / 'models'} and {EXAMPLE_MODELS}")
         return
     labels = json.loads(args.labels.read_text()) if args.labels else COCO
     if not isinstance(labels, list) or not labels or not all(isinstance(label, str) for label in labels):
