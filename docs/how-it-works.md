@@ -127,10 +127,15 @@ process.
 - **A stopped run returns late.** A worker the system stopped goes on until its next check,
   and WorkManager can start the next run first. The stopped worker is behind it wherever it
   waits with `TrackEvents.ORDER` free: for its turn at the lock, for the provider asked about
-  its access, for the video to open, for a frame, for the foreground service. So every time a
-  worker takes the lock it first reads its standing (`Standing.of`): the job has ended, or a
-  later run has started, and it does nothing; otherwise it goes on from where it is. The
-  outcome does not depend on which of two runs returns first.
+  its access, for the video to open, for a frame, for the foreground service. So each block of
+  `TrackWorker.doWork` that takes the lock first reads the run's standing (`Standing.of`): the
+  job has ended, or a later run has started, and it does nothing; otherwise it goes on from
+  where it is. The two other takes, a run's progress (`TrackEvents.running`) and its rows
+  (`TrackEvents.rows`), send only while the run speaks (`TrackEvents.speaks`). An earlier run
+  never changes what the latest run does. Which run returns first can still decide the end
+  for run 3. Stopped with its path whole, it ends the job `done`; stopped while the provider
+  is asked, where the provider then refuses, it ends the job `unknown`. Each holds where run 3
+  returns before the fourth start; where the fourth start comes first, the job is `failed`.
 - **Files.** `JobFiles` keeps one folder in the app's files that are not backed up
   (`getNoBackupFilesDir()`), which the system does not clear when storage is short. A path is
   written through `<id>.json.part`, removed again where the write fails. An ended job's file

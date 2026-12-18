@@ -121,7 +121,8 @@ public class TrackWorker extends Worker {
 
     /**
      * What this run returns where it may not go on from {@code at}, or null. The caller holds
-     * {@link TrackEvents#ORDER}, and every take of it by a worker opens with this.
+     * {@link TrackEvents#ORDER}. Every lock block of {@link #doWork} opens with this; the progress
+     * and rows takes in {@link TrackEvents} are gated by {@link TrackEvents#speaks} instead.
      */
     private Result standing(Standing.At at, JobFiles files, String id, boolean accessEnded) {
         int latest = TrackEvents.speaker(id);
