@@ -142,8 +142,7 @@ async function load(path, name) {
   if (model) VideoObjectTracking.unloadModel({ modelId: model.modelId }).catch(() => {});
   model = undefined;
   found = undefined;
-  $('loaded').textContent = '';
-  $('timed').textContent = '';
+  for (const line of ['loaded', 'benchmarked', 'timed']) $(line).textContent = '';
   refresh();
   say(`Loading ${name}…`);
   try {
@@ -178,7 +177,7 @@ $('benchmark').addEventListener('click', async () => {
   say('Benchmarking…');
   try {
     const { medianMs, runs, warmUpRuns, runsOn } = await VideoObjectTracking.benchmark({ modelId: model.modelId });
-    $('timed').textContent =
+    $('benchmarked').textContent =
       `Benchmark: ${medianMs.toFixed(1)} ms, the median of ${runs} runs ` +
       `after ${warmUpRuns} to warm up, on ${runsOn.join(', ')}.`;
     say('Benchmarked.');
