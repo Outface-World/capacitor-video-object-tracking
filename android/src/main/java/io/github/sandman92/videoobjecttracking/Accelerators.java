@@ -48,21 +48,22 @@ final class Accelerators {
 
     /**
      * Run the model once. Where it runs on the GPU and the run fails, the GPU's runner is closed and
-     * the model runs on the CPU from then on. A failure on the CPU closes its runner and is thrown.
+     * the model runs on the CPU from then on. A failure on the CPU, or an Error on either, closes the
+     * runner and is thrown.
      */
     static Chosen settle(Chosen chosen, Opener cpu, Run first) throws Exception {
         try {
             first.run(chosen.runner);
             return chosen;
-        } catch (Exception refused) {
+        } catch (Exception | Error refused) {
             chosen.runner.close();
-            if (!GPU.equals(chosen.accelerator)) throw refused;
+            if (refused instanceof Error || !GPU.equals(chosen.accelerator)) throw refused;
             log("the GPU could not run the model; it runs on the CPU", refused);
         }
         Chosen onCpu = new Chosen(cpu.open(), CPU);
         try {
             first.run(onCpu.runner);
-        } catch (Exception failed) {
+        } catch (Exception | Error failed) {
             onCpu.runner.close();
             throw failed;
         }

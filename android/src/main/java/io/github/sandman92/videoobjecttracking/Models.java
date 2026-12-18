@@ -117,14 +117,16 @@ final class Models {
             throw new Refusal("load-failed", "LiteRT could not load the model: " + error.getMessage());
         }
         YoloxLayout layout;
+        float[] input;
+        float[] output;
         try {
             layout = YoloxLayout.check(description, chosen.runner.inputs(), chosen.runner.outputs());
-        } catch (Refusal mismatch) {
+            input = new float[3 * layout.width * layout.height];
+            output = new float[layout.anchors * (YoloxLayout.HEAD + layout.labels)];
+        } catch (Refusal | RuntimeException | Error failed) {
             chosen.runner.close();
-            throw mismatch;
+            throw failed;
         }
-        float[] input = new float[3 * layout.width * layout.height];
-        float[] output = new float[layout.anchors * (YoloxLayout.HEAD + layout.labels)];
         Benchmark.generate(input);
         try {
             chosen = Accelerators.settle(chosen, cpu, (runner) -> runner.run(input, output));

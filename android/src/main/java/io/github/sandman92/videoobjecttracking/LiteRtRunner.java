@@ -49,9 +49,8 @@ final class LiteRtRunner implements ModelRunner {
             delegate = new GpuDelegate(list.getBestOptionsForThisDevice());
         }
         try {
-            Interpreter interpreter = new Interpreter(model, new Interpreter.Options().addDelegate(delegate));
-            return new LiteRtRunner(interpreter, delegate);
-        } catch (RuntimeException refused) {
+            return open(new Interpreter(model, new Interpreter.Options().addDelegate(delegate)), delegate);
+        } catch (RuntimeException | Error refused) {
             delegate.close();
             throw refused;
         }
@@ -59,7 +58,17 @@ final class LiteRtRunner implements ModelRunner {
 
     static ModelRunner onCpu(ByteBuffer model) {
         int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
-        return new LiteRtRunner(new Interpreter(model, new Interpreter.Options().setNumThreads(threads)), null);
+        return open(new Interpreter(model, new Interpreter.Options().setNumThreads(threads)), null);
+    }
+
+    /** The runner for an open interpreter, which is closed when the runner cannot be made. */
+    private static LiteRtRunner open(Interpreter interpreter, GpuDelegate delegate) {
+        try {
+            return new LiteRtRunner(interpreter, delegate);
+        } catch (RuntimeException | Error failed) {
+            interpreter.close();
+            throw failed;
+        }
     }
 
     private static List<YoloxLayout.Tensor> describe(Tensor[] tensors) {

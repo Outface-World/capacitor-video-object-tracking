@@ -14,7 +14,7 @@ import org.junit.Test;
 /** Where a model runs: the GPU when it takes the model and runs it, else the CPU. And the benchmark's timing. */
 public class AcceleratorsTest {
 
-    private static final class Fake implements ModelRunner {
+    private static class Fake implements ModelRunner {
 
         final boolean fails;
         boolean closed;
@@ -134,6 +134,30 @@ public class AcceleratorsTest {
         } catch (IllegalStateException failed) {
             assertTrue(gpu.closed);
             assertTrue(second.closed);
+        }
+    }
+
+    @Test
+    public void anErrorOnTheFirstRunClosesTheRunnerAndIsThrown() throws Exception {
+        for (String accelerator : new String[] { "gpu", "cpu" }) {
+            Fake tooBig = new Fake(false) {
+                @Override
+                public void run(float[] input, float[] output) {
+                    throw new OutOfMemoryError("no room");
+                }
+            };
+            try {
+                Accelerators.settle(
+                    new Accelerators.Chosen(tooBig, accelerator),
+                    () -> {
+                        throw new AssertionError("opened again");
+                    },
+                    ONCE
+                );
+                fail();
+            } catch (OutOfMemoryError thrown) {
+                assertTrue(accelerator, tooBig.closed);
+            }
         }
     }
 
