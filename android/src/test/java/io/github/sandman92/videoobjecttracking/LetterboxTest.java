@@ -29,7 +29,7 @@ public class LetterboxTest {
     }
 
     private static float shade(int luma) {
-        return Math.max(0, Math.min(255, (luma - 16) * 255f / 219));
+        return Math.max(0, Math.min(255, ((luma - 16) * 255f) / 219));
     }
 
     @Test

@@ -37,8 +37,8 @@ final class Letterbox {
             yOffset = fullRange ? 0 : 16;
             yScale = (float) (fullRange ? 1 : 255.0 / 219);
             rCr = (float) (2 * (1 - kr) * c);
-            gCb = (float) ((2 * kb * (1 - kb)) / kg * c);
-            gCr = (float) ((2 * kr * (1 - kr)) / kg * c);
+            gCb = (float) (((2 * kb * (1 - kb)) / kg) * c);
+            gCr = (float) (((2 * kr * (1 - kr)) / kg) * c);
             bCb = (float) (2 * (1 - kb) * c);
         }
 
