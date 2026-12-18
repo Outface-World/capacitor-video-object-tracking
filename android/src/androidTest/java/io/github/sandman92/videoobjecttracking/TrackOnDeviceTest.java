@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -684,6 +685,19 @@ public class TrackOnDeviceTest {
         stopHeld(id);
     }
 
+    /**
+     * Holds runs 1 to {@code last} of the first job to send rows, each at its first rows, until the
+     * system stops it: a run stopped there has opened its video and cannot end before the stop.
+     */
+    private void holdTheFirstRowsOfRunsUpTo(int last) {
+        AtomicReference<String> job = new AtomicReference<>();
+        Set<Integer> held = ConcurrentHashMap.newKeySet();
+        onRows = (id, run, soFar) -> {
+            job.compareAndSet(null, id);
+            if (id.equals(job.get()) && run <= last && held.add(run)) heldUntilTheSystemStops(id, run);
+        };
+    }
+
     /** Waits for a run to reach an open {@link TestVideos#hold} keeps waiting. */
     private static void waitForAHeldOpen(String what) throws Exception {
         assertTrue(what, TestVideos.waiting.tryAcquire(120, TimeUnit.SECONDS));
@@ -786,11 +800,9 @@ public class TrackOnDeviceTest {
      */
     private void theRunAfterOneStoppedOpeningItsVideoSpeaksAlone(int stopped) throws Exception {
         TestVideos.hold("TrackWorker", stopped);
+        holdTheFirstRowsOfRunsUpTo(stopped - 1);
         String id = add(contentRequest(longClip, 0, true));
-        for (int run = 1; run < stopped; run++) {
-            waitForBatches(id, run, 1);
-            stopBySystem(id);
-        }
+        for (int run = 1; run < stopped; run++) stopTheHeldRun(id);
         waitForAHeldOpen("run " + stopped + " opens its video");
         stopHeld(id);
         // WorkManager starts the next run after its wait, with the stopped one still where it was.
@@ -821,13 +833,11 @@ public class TrackOnDeviceTest {
     public void aStartAfterTheLastRunWasStoppedAndIsStillAtAFrameFailsTheJob() throws Exception {
         // Run 3 is kept opening its video.
         TestVideos.hold("TrackWorker", TrackWorker.MAX_ATTEMPTS);
+        // A run stopped before it begins opens no video, and the hold counts the opens.
+        holdTheFirstRowsOfRunsUpTo(TrackWorker.MAX_ATTEMPTS - 1);
         String id = add(contentRequest(longClip, 0, true));
         String behind = add(request(landscape, 1000, false));
-        for (int run = 1; run < TrackWorker.MAX_ATTEMPTS; run++) {
-            // A run stopped before it begins opens no video, and the hold counts the opens.
-            waitForBatches(id, run, 1);
-            stopBySystem(id);
-        }
+        for (int run = 1; run < TrackWorker.MAX_ATTEMPTS; run++) stopTheHeldRun(id);
         waitForAHeldOpen("run 3 opens its video");
         stopHeld(id);
         // Run 3 cannot say it was stopped. The start WorkManager makes next says it.
@@ -1007,9 +1017,9 @@ public class TrackOnDeviceTest {
     @Test
     public void aStoppedSecondRunLeavingTheProviderDoesNotFailAThirdThatRuns() throws Exception {
         TestVideos.hold("VideoFile.accessEnded", 2);
+        holdTheFirstRowsOfRunsUpTo(1);
         String id = addAsAnEarlierProcessDid(longClip);
-        waitForBatches(id, 1, 1);
-        stopBySystem(id);
+        stopTheHeldRun(id);
         waitForAHeldOpen("run 2 asks the provider");
         stopHeld(id);
         // Run 3 tracks with run 2 still at the provider.
@@ -1027,12 +1037,10 @@ public class TrackOnDeviceTest {
     @Test
     public void aThirdRunStoppedWhileTheProviderIsAskedFailsTheJob() throws Exception {
         TestVideos.hold("VideoFile.accessEnded", TrackWorker.MAX_ATTEMPTS);
+        holdTheFirstRowsOfRunsUpTo(TrackWorker.MAX_ATTEMPTS - 1);
         String id = addAsAnEarlierProcessDid(longClip);
         String behind = add(request(landscape, 1000, false));
-        for (int run = 1; run < TrackWorker.MAX_ATTEMPTS; run++) {
-            waitForBatches(id, run, 1);
-            stopBySystem(id);
-        }
+        for (int run = 1; run < TrackWorker.MAX_ATTEMPTS; run++) stopTheHeldRun(id);
         waitForAHeldOpen("run 3 asks the provider");
         stopHeld(id);
         // Run 3 cannot say it was stopped. The start WorkManager makes next says it, and asks no provider.
