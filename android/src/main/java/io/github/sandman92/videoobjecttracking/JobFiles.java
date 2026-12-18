@@ -192,13 +192,15 @@ final class JobFiles {
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
         File part = new File(dir, file.getName() + ".part");
-        try (FileOutputStream out = new FileOutputStream(part)) {
-            out.write(text.getBytes(StandardCharsets.UTF_8));
-        }
-        if (!part.renameTo(file)) {
+        try {
+            try (FileOutputStream out = new FileOutputStream(part)) {
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+            }
+            if (!part.renameTo(file)) throw new IOException(failure);
+        } catch (IOException notWritten) {
             //noinspection ResultOfMethodCallIgnored
             part.delete();
-            throw new IOException(failure);
+            throw notWritten;
         }
     }
 

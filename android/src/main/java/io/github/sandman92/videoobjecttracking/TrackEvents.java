@@ -1,6 +1,6 @@
 package io.github.sandman92.videoobjecttracking;
 
-import java.util.Set;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -31,7 +31,12 @@ final class TrackEvents {
 
     /** Set and cleared on the main thread, which never waits for {@link #ORDER}. */
     private static final AtomicReference<Sink> sink = new AtomicReference<>();
-    private static final Set<String> stops = ConcurrentHashMap.newKeySet();
+
+    /**
+     * The run that speaks for each job: the latest one started, until it is over or the job
+     * ends. WorkManager can start a run while the one it stopped is still at a frame.
+     */
+    private static final Map<String, Integer> speaking = new ConcurrentHashMap<>();
 
     private TrackEvents() {}
 
@@ -52,38 +57,50 @@ final class TrackEvents {
         }
     }
 
-    /** The job's worker is this far along. Dropped once the job was ended from outside. */
-    static void running(String id, double progress) {
+    /** Run {@code run} of the job starts and speaks for it from here. An earlier run still at a frame goes silent. */
+    static void begin(String id, int run) {
         synchronized (ORDER) {
-            if (!stops.contains(id)) progress(id, "running", progress, null);
+            speaking.put(id, run);
+            progress(id, "running", 0, null);
         }
     }
 
-    /** A batch of rows from the job's worker. Dropped once the job was ended from outside. */
+    /** The run that speaks for the job, or 0 when none does. */
+    static int speaker(String id) {
+        Integer run = speaking.get(id);
+        return run == null ? 0 : run;
+    }
+
+    /** Whether run {@code run} speaks for the job. A run that does not stops at its next frame, records nothing and sends nothing. */
+    static boolean speaks(String id, int run) {
+        return speaker(id) == run;
+    }
+
+    /** Run {@code run} is this far along. Dropped unless it speaks for the job. */
+    static void running(String id, int run, double progress) {
+        synchronized (ORDER) {
+            if (speaks(id, run)) progress(id, "running", progress, null);
+        }
+    }
+
+    /** A batch of rows from run {@code run}. Dropped unless it speaks for the job. */
     static void rows(String id, int run, boolean forward, String rowsJson, double reachedMs) {
         synchronized (ORDER) {
             Sink to = sink.get();
-            if (to != null && !stops.contains(id)) to.rows(id, run, forward, rowsJson, reachedMs);
+            if (to != null && speaks(id, run)) to.rows(id, run, forward, rowsJson, reachedMs);
         }
     }
 
-    /**
-     * The job was ended from outside its worker, with {@code state} as its last event. Its
-     * worker, if it is running, stops at its next frame and sends nothing more.
-     */
-    static void end(String id, String state, String failureJson) {
+    /** The job has ended, with {@code state} as its last event: no run speaks for it from here. */
+    static void end(String id, String state, double progress, String failureJson) {
         synchronized (ORDER) {
-            stops.add(id);
-            progress(id, state, 0, failureJson);
+            speaking.remove(id);
+            progress(id, state, progress, failureJson);
         }
     }
 
-    static boolean stopAsked(String id) {
-        return stops.contains(id);
-    }
-
-    /** The job's worker has stopped, or found the job ended when its turn came. */
-    static void stopped(String id) {
-        stops.remove(id);
+    /** Run {@code run} is over and the job is not: the system stopped it, or it found the job ended. */
+    static void over(String id, int run) {
+        speaking.remove(id, run);
     }
 }

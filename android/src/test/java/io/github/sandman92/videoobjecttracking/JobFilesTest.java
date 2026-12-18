@@ -4,8 +4,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -37,6 +39,20 @@ public class JobFilesTest {
         files.keepPath(A, "{\"rows\":[]}");
         assertTrue(files.hasPath(A));
         assertEquals("{\"rows\":[]}", files.readPath(A));
+        assertFalse(files.part(A).exists());
+    }
+
+    @Test
+    public void aPathThatCannotBeKeptLeavesNoPartFile() throws Exception {
+        JobFiles files = files();
+        // A folder with something in it where the path goes: the part file cannot take its place.
+        assertTrue(new File(files.path(A), "in the way").mkdirs());
+        try {
+            files.keepPath(A, "{}");
+            fail("kept a path over a folder");
+        } catch (IOException notKept) {
+            assertEquals("could not keep the path", notKept.getMessage());
+        }
         assertFalse(files.part(A).exists());
     }
 

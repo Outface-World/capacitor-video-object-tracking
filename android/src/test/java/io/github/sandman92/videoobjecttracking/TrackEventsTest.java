@@ -34,39 +34,77 @@ public class TrackEventsTest {
     @After
     public void forget() {
         TrackEvents.listen(null);
-        TrackEvents.stopped(A);
-        TrackEvents.stopped(B);
+        for (int run = 1; run <= 4; run++) {
+            TrackEvents.over(A, run);
+            TrackEvents.over(B, run);
+        }
     }
 
     @Test
     public void nothingOfAJobFollowsItsEndFromOutside() {
         Seen seen = new Seen();
         TrackEvents.listen(seen);
-        TrackEvents.running(A, 0.1);
+        TrackEvents.begin(A, 1);
+        TrackEvents.running(A, 1, 0.1);
         TrackEvents.rows(A, 1, true, "[]", 100);
-        TrackEvents.end(A, "cancelled", null);
-        assertTrue(TrackEvents.stopAsked(A));
+        TrackEvents.end(A, "cancelled", 0, null);
+        assertFalse(TrackEvents.speaks(A, 1));
         // The worker has not reached its next frame yet.
-        TrackEvents.running(A, 0.2);
+        TrackEvents.running(A, 1, 0.2);
         TrackEvents.rows(A, 1, true, "[]", 200);
-        assertEquals(Arrays.asList(A + " running", A + " rows", A + " cancelled"), seen.events);
+        assertEquals(Arrays.asList(A + " running", A + " running", A + " rows", A + " cancelled"), seen.events);
     }
 
     @Test
     public void anotherJobIsStillHeard() {
         Seen seen = new Seen();
         TrackEvents.listen(seen);
-        TrackEvents.end(A, "failed", "{}");
-        TrackEvents.running(B, 0.5);
+        TrackEvents.begin(B, 1);
+        TrackEvents.end(A, "failed", 0, "{}");
+        TrackEvents.running(B, 1, 0.5);
         TrackEvents.rows(B, 1, false, "[]", 0);
-        assertEquals(Arrays.asList(A + " failed", B + " running", B + " rows"), seen.events);
+        assertEquals(Arrays.asList(B + " running", A + " failed", B + " running", B + " rows"), seen.events);
     }
 
     @Test
-    public void aWorkerThatHasStoppedIsForgotten() {
-        TrackEvents.end(A, "cancelled", null);
-        TrackEvents.stopped(A);
-        assertFalse(TrackEvents.stopAsked(A));
+    public void aRunTheNextHasReplacedSendsNothing() {
+        Seen seen = new Seen();
+        TrackEvents.listen(seen);
+        TrackEvents.begin(A, 1);
+        // The system stopped run 1, and run 2 starts while run 1 is still at a frame.
+        TrackEvents.begin(A, 2);
+        assertFalse(TrackEvents.speaks(A, 1));
+        assertTrue(TrackEvents.speaks(A, 2));
+        TrackEvents.running(A, 1, 0.4);
+        TrackEvents.rows(A, 1, true, "[]", 100);
+        TrackEvents.running(A, 2, 0.1);
+        TrackEvents.rows(A, 2, true, "[]", 50);
+        assertEquals(Arrays.asList(A + " running", A + " running", A + " running", A + " rows"), seen.events);
+        // Run 1 reaches its next frame: run 2 goes on speaking.
+        TrackEvents.over(A, 1);
+        assertEquals(2, TrackEvents.speaker(A));
+    }
+
+    @Test
+    public void aRunThatIsOverSpeaksNoMoreAndTheJobHasNoSpeaker() {
+        TrackEvents.begin(A, 3);
+        assertEquals(3, TrackEvents.speaker(A));
+        TrackEvents.over(A, 3);
+        assertEquals(0, TrackEvents.speaker(A));
+        assertFalse(TrackEvents.speaks(A, 3));
+    }
+
+    @Test
+    public void aJobThatEndedHasNoSpeakerWhicheverRunEndedIt() {
+        Seen seen = new Seen();
+        TrackEvents.listen(seen);
+        TrackEvents.begin(A, 3);
+        // Run 4 finds run 3 still speaking and ends the job in its place.
+        TrackEvents.end(A, "failed", 0.2, "{}");
+        TrackEvents.running(A, 3, 0.3);
+        TrackEvents.rows(A, 3, true, "[]", 100);
+        assertEquals(0, TrackEvents.speaker(A));
+        assertEquals(Arrays.asList(A + " running", A + " failed"), seen.events);
     }
 
     @Test
@@ -76,7 +114,7 @@ public class TrackEventsTest {
         TrackEvents.listen(old);
         TrackEvents.listen(successor);
         TrackEvents.unlisten(old);
-        TrackEvents.running(A, 0.5);
+        TrackEvents.progress(A, "running", 0.5, null);
         assertEquals(Arrays.asList(A + " running"), successor.events);
         assertTrue(old.events.isEmpty());
     }
@@ -86,7 +124,7 @@ public class TrackEventsTest {
         Seen seen = new Seen();
         TrackEvents.listen(seen);
         TrackEvents.unlisten(seen);
-        TrackEvents.running(A, 0.5);
+        TrackEvents.progress(A, "running", 0.5, null);
         assertTrue(seen.events.isEmpty());
     }
 }

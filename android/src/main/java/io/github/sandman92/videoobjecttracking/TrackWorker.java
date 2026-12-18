@@ -55,6 +55,8 @@ public class TrackWorker extends Worker {
     /** Runs in all, the first included, before a track the system keeps stopping fails. */
     static final int MAX_ATTEMPTS = 3;
 
+    /** Which run of the job this is, from 1. */
+    private int run;
     private long lastProgressAt = 0;
     private double lastProgress = 0;
 
@@ -87,29 +89,30 @@ public class TrackWorker extends Worker {
         return Result.success(new Data.Builder().putBoolean(KEY_OK, ok).build());
     }
 
-    private Result failure(JobFiles files, String id, String reason, int point, String message) {
+    /** Record the job as failed and say so. The caller holds {@link TrackEvents#ORDER} and has found the job not ended. */
+    private Result fail(JobFiles files, String id, String reason, int point, String message) {
         String said = message == null ? reason : message;
-        synchronized (TrackEvents.ORDER) {
-            // Already ended from outside: that answer stands.
-            if (files.ended(id) != null) return ended(files, id);
-            Log.w(TAG, "track " + id + " failed: " + reason + (point >= 0 ? " (point " + point + ")" : "") + ": " + said);
-            try {
-                files.end(id, new JobFiles.End(JobFiles.End.FAILED, reason, said, point));
-            } catch (IOException unrecorded) {
-                Log.w(TAG, "track " + id + ": could not record the failure", unrecorded);
-            }
-            forgetAccess(getApplicationContext(), files, id);
-            TrackEvents.progress(id, "failed", lastProgress, failureJson(reason, said, point));
+        Log.w(TAG, "track " + id + " failed: " + reason + (point >= 0 ? " (point " + point + ")" : "") + ": " + said);
+        try {
+            files.end(id, new JobFiles.End(JobFiles.End.FAILED, reason, said, point));
+        } catch (IOException unrecorded) {
+            Log.w(TAG, "track " + id + ": could not record the failure", unrecorded);
         }
+        forgetAccess(getApplicationContext(), files, id);
+        TrackEvents.end(id, "failed", lastProgress, failureJson(reason, said, point));
         // Read only where the failure could not be recorded.
         Data.Builder data = new Data.Builder().putBoolean(KEY_OK, false).putString(KEY_REASON, reason).putString(KEY_MESSAGE, said);
         if (point >= 0) data.putInt(KEY_POINT, point);
         return Result.success(data.build());
     }
 
+    private Result stoppedTooOften(JobFiles files, String id) {
+        return fail(files, id, TrackRun.REASON_FAILED, -1, "The system stopped the track " + MAX_ATTEMPTS + " times");
+    }
+
     /** Ended with no path, as {@link JobFiles} says: nothing to run and nothing to send. */
     private Result ended(JobFiles files, String id) {
-        TrackEvents.stopped(id);
+        TrackEvents.over(id, run);
         forgetAccess(getApplicationContext(), files, id);
         return result(false);
     }
@@ -122,8 +125,29 @@ public class TrackWorker extends Worker {
         } catch (IOException unrecorded) {
             Log.w(TAG, "track " + id + ": could not record the drop", unrecorded);
         }
-        TrackEvents.progress(id, "unknown", 0, null);
-        return ended(files, id);
+        forgetAccess(getApplicationContext(), files, id);
+        TrackEvents.end(id, "unknown", 0, null);
+        return result(false);
+    }
+
+    /** What this run returns when the job needs no run, or null. The caller holds {@link TrackEvents#ORDER}. */
+    private Result settled(JobFiles files, String id) {
+        if (files.ended(id) != null) return ended(files, id);
+        // Done by a run the system stopped as it ended: WorkManager dropped that run's result.
+        if (files.hasPath(id)) return result(true);
+        // The last run allowed was stopped and is still at a frame: it has not said so yet.
+        if (TrackEvents.speaker(id) >= MAX_ATTEMPTS) return stoppedTooOften(files, id);
+        return null;
+    }
+
+    /**
+     * What this run returns when it may not end the job, or null: the job was ended from outside,
+     * or a later run speaks for it. The caller holds {@link TrackEvents#ORDER}.
+     */
+    private Result silenced(JobFiles files, String id) {
+        if (files.ended(id) != null) return ended(files, id);
+        if (!TrackEvents.speaks(id, run)) return result(false);
+        return null;
     }
 
     @NonNull
@@ -134,19 +158,23 @@ public class TrackWorker extends Worker {
         String id = String.valueOf(input.getString(KEY_ID));
         JobFiles files = files(context);
         String video = String.valueOf(input.getString(KEY_VIDEO));
+        run = getRunAttemptCount() + 1;
         synchronized (TrackEvents.ORDER) {
-            if (files.ended(id) != null) return ended(files, id);
-            // Done by a run the system stopped as it ended: WorkManager dropped that run's result.
-            if (files.hasPath(id)) return result(true);
-            if (!TrackEvents.PROCESS.equals(input.getString(KEY_PROCESS)) && VideoFile.accessEnded(context, video)) {
-                return dropped(files, id);
-            }
+            Result settled = settled(files, id);
+            if (settled != null) return settled;
+        }
+        // Asked with ORDER free: every call of the plugin waits for ORDER, and a provider can be slow to answer.
+        boolean accessEnded = !TrackEvents.PROCESS.equals(input.getString(KEY_PROCESS)) && VideoFile.accessEnded(context, video);
+        synchronized (TrackEvents.ORDER) {
+            Result settled = settled(files, id);
+            if (settled != null) return settled;
+            if (accessEnded) return dropped(files, id);
+            TrackEvents.begin(id, run);
         }
         boolean isBox = input.getBoolean(KEY_IS_BOX, false);
         boolean stream = input.getBoolean(KEY_STREAM, false);
         float[] coords = input.getFloatArray(KEY_COORDS);
-        int attempt = getRunAttemptCount() + 1;
-        TrackRun run = new TrackRun(
+        TrackRun track = new TrackRun(
             () -> new FrameSource(context, video),
             coords,
             isBox,
@@ -156,13 +184,12 @@ public class TrackWorker extends Worker {
             TrackRun.BUFFER_BYTES
         );
         long began = System.currentTimeMillis();
-        TrackEvents.running(id, 0);
         try {
-            TrackPath path = run.run(
+            TrackPath path = track.run(
                 new TrackRun.Listener() {
                     @Override
                     public boolean stopped() {
-                        return isStopped() || TrackEvents.stopAsked(id);
+                        return isStopped() || !TrackEvents.speaks(id, run);
                     }
 
                     @Override
@@ -178,17 +205,18 @@ public class TrackWorker extends Worker {
                     @Override
                     public void rows(boolean forward, List<TrackRow> batch) {
                         if (!stream) return;
-                        TrackEvents.rows(id, attempt, forward, TrackRow.json(batch), batch.get(batch.size() - 1).timeUs / 1e3);
+                        TrackEvents.rows(id, run, forward, TrackRow.json(batch), batch.get(batch.size() - 1).timeUs / 1e3);
                     }
                 }
             );
             String json = path.toJson();
             synchronized (TrackEvents.ORDER) {
-                if (files.ended(id) != null) return ended(files, id);
+                Result silenced = silenced(files, id);
+                if (silenced != null) return silenced;
                 // Kept even if the system has stopped this run: the path is whole, and the next run finds it.
                 files.keepPath(id, json);
                 forgetAccess(context, files, id);
-                TrackEvents.progress(id, "done", 1, null);
+                TrackEvents.end(id, "done", 1, null);
             }
             Log.i(
                 TAG,
@@ -197,44 +225,46 @@ public class TrackWorker extends Worker {
                     " " +
                     (isBox ? "box" : coords.length / 2 + " points") +
                     " " +
-                    run.startUs / 1000 +
+                    track.startUs / 1000 +
                     "–" +
-                    run.endUs / 1000 +
+                    track.endUs / 1000 +
                     " ms from " +
-                    run.seedPts / 1000 +
+                    track.seedPts / 1000 +
                     " ms at " +
-                    run.width +
+                    track.width +
                     "x" +
-                    run.height +
+                    track.height +
                     " in " +
                     (System.currentTimeMillis() - began) +
                     " ms (forward " +
-                    run.forwardMs +
+                    track.forwardMs +
                     ", back " +
-                    run.backMs +
+                    track.backMs +
                     ", read back to " +
-                    run.earliestReadUs / 1000 +
+                    track.earliestReadUs / 1000 +
                     " ms)"
             );
             return result(true);
         } catch (TrackRun.Failure failure) {
-            return failure(files, id, failure.reason, failure.point, failure.getMessage());
+            synchronized (TrackEvents.ORDER) {
+                Result silenced = silenced(files, id);
+                return silenced != null ? silenced : fail(files, id, failure.reason, failure.point, failure.getMessage());
+            }
         } catch (TrackRun.Stopped | InterruptedException stopped) {
             synchronized (TrackEvents.ORDER) {
-                if (files.ended(id) != null) return ended(files, id);
-                if (attempt >= MAX_ATTEMPTS) {
-                    return failure(files, id, TrackRun.REASON_FAILED, -1, "The system stopped the track " + MAX_ATTEMPTS + " times");
-                }
-                lastProgress = 0;
+                Result silenced = silenced(files, id);
+                if (silenced != null) return silenced;
+                if (run >= MAX_ATTEMPTS) return stoppedTooOften(files, id);
+                TrackEvents.over(id, run);
                 TrackEvents.progress(id, "queued", 0, null);
             }
             return Result.retry();
         } catch (Throwable error) {
             // Also an Error: thrown out of here, it would fail the chain and the jobs queued behind this one.
-            return failure(files, id, TrackRun.REASON_FAILED, -1, String.valueOf(error.getMessage()));
-        } finally {
-            File part = files.part(id);
-            if (part.exists() && !part.delete()) Log.w(TAG, "track: could not remove " + part);
+            synchronized (TrackEvents.ORDER) {
+                Result silenced = silenced(files, id);
+                return silenced != null ? silenced : fail(files, id, TrackRun.REASON_FAILED, -1, String.valueOf(error.getMessage()));
+            }
         }
     }
 
@@ -275,10 +305,10 @@ public class TrackWorker extends Worker {
     /** Progress, 0–1, at most every 200 ms. */
     private void report(String id, double progress) {
         long now = System.currentTimeMillis();
-        if (now - lastProgressAt < 200) return;
+        if (now - lastProgressAt < 200 || !TrackEvents.speaks(id, run)) return;
         lastProgressAt = now;
         lastProgress = Math.max(0, Math.min(1, progress));
         setProgressAsync(new Data.Builder().putFloat(KEY_PROGRESS, (float) lastProgress).build());
-        TrackEvents.running(id, lastProgress);
+        TrackEvents.running(id, run, lastProgress);
     }
 }

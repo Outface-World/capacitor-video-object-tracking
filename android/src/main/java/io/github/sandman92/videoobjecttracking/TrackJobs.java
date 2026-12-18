@@ -151,7 +151,7 @@ final class TrackJobs {
                 files.end(id, JobFiles.End.of(JobFiles.End.CANCELLED));
                 seedChecks.forget(id);
                 TrackWorker.forgetAccess(context, files, id);
-                TrackEvents.end(id, "cancelled", null);
+                TrackEvents.end(id, "cancelled", 0, null);
             } else if (!"unknown".equals(state)) {
                 files.end(id, JobFiles.End.of(JobFiles.End.RELEASED));
                 files.removePath(id);
@@ -168,7 +168,7 @@ final class TrackJobs {
                 files.end(id, new JobFiles.End(JobFiles.End.FAILED, failure.reason, failure.getMessage(), failure.point));
                 TrackWorker.forgetAccess(context, files, id);
                 Log.w(TAG, "track " + id + " failed at the start-frame check: " + failure.getMessage());
-                TrackEvents.end(id, "failed", TrackWorker.failureJson(failure.reason, failure.getMessage(), failure.point));
+                TrackEvents.end(id, "failed", 0, TrackWorker.failureJson(failure.reason, failure.getMessage(), failure.point));
             } catch (Exception error) {
                 Log.w(TAG, "track " + id + ": could not record the start-frame check", error);
             }

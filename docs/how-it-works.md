@@ -114,13 +114,19 @@ process.
   It drops a finished job's record about a day after the job was asked for. A worker reads the
   files when its turn comes and does nothing for a job that has ended.
 - **One order.** `TrackEvents.ORDER` is held to record a job's end and send its last event, and
-  to send any other event of a job. `cancel()` and the start-frame check end a job from outside
-  its worker under it, and the worker's progress and rows are dropped from then on. So nothing
-  of a job is sent after its last event, `queued` is sent before `running`, and a worker that
-  finishes as `cancel()` arrives is either done and released or cancelled, never both.
+  to send any other event of a job. So nothing of a job is sent after its last event, `queued`
+  is sent before `running`, and a worker that finishes as `cancel()` arrives is either done and
+  released or cancelled, never both. Nothing that waits on another app is done under it: every
+  call of the plugin waits for it.
+- **One run speaks for a job.** `TrackEvents` holds, for each job, the run that speaks for it:
+  the latest one started, until that run is over or the job ends, by `cancel()`, the start-frame
+  check or a worker. A run that does not speak stops at its next frame, records nothing and
+  sends nothing. So a worker's progress and rows stop with the job's end, and of two runs of
+  one job only the later is heard.
 - **Files.** `JobFiles` keeps one folder in the app's files that are not backed up
   (`getNoBackupFilesDir()`), which the system does not clear when storage is short. A path is
-  written through `<id>.json.part`. An ended job's file stays until `cancel()` releases the job.
+  written through `<id>.json.part`, removed again where the write fails. An ended job's file
+  stays until `cancel()` releases the job.
   `TrackJobs.prune`, at each load of the plugin, removes part-written files, a released job's
   marker once WorkManager has dropped the job, and kept access no job needs.
 - **The start-frame check.** `SeedChecks` runs beside WorkManager as soon as a track is asked for,
@@ -136,6 +142,12 @@ process.
   10 s for each run so far. A track is started at most `MAX_ATTEMPTS` times in all: the stop of
   the last one records the job as failed. WorkManager still starts the worker once more, which
   finds the job failed and returns, and the jobs queued behind wait for that.
+- **Between a stop and its record.** WorkManager marks a stopped run enqueued at once. The
+  worker learns of the stop at its next frame and records it then: `queued`, or `failed` for
+  the last run. Until then `getJob()` answers `queued`. WorkManager can start the next run
+  while the stopped one is still at a frame, a decoder or a provider being slow. The new run
+  then speaks for the job and the stopped one goes silent. A start that finds the last run
+  allowed still speaking records the job as failed itself.
 - **Long footage.** An ordinary worker gets about ten minutes. A track over more than
   `foregroundAfterSeconds` of footage promotes itself to WorkManager's foreground service first
   (media processing from Android 15, data sync before), with a notification while it runs.
@@ -145,8 +157,9 @@ process.
   URI ends. Access the app had kept itself is never noted, so never given up. Each job carries
   `TrackEvents.PROCESS` of the process that took its request. A worker in a later process whose
   video's provider refuses to open it drops the job: it reads as `unknown`, as a job does on
-  iOS after the process ends. In the process that took the request, a video that cannot be
-  opened fails the job as unreadable.
+  iOS after the process ends. The worker asks the provider before it takes `TrackEvents.ORDER`
+  and reads the job's files again under it, so a `cancel()` that arrives meanwhile stands. In
+  the process that took the request, a video that cannot be opened fails the job as unreadable.
 - **Plugin instances.** An activity replaced in the same process loads a new plugin before the
   old one is destroyed. `TrackEvents.unlisten` clears the sink only when it is still the
   destroyed plugin's.
