@@ -9,15 +9,18 @@ import android.os.ParcelFileDescriptor;
 import androidx.annotation.NonNull;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The tests' own {@code content://} video: a provider a test can keep from answering one caller,
- * as a provider that fetches its file first does, and can have refuse, as one does once the
- * app's access has ended.
+ * The tests' own {@code content://} video: a provider a test can keep from answering chosen
+ * opens of one caller, as a provider that fetches its file first does, and can have refuse, as
+ * one does once the app's access has ended.
  */
 public class TestVideos extends ContentProvider {
 
@@ -25,30 +28,41 @@ public class TestVideos extends ContentProvider {
     static volatile File file;
     /** Refuse every open. */
     static volatile boolean refuses;
-    /** Released when the open {@link #hold} names has arrived and waits. */
+    /** Released each time an open {@link #hold} names has arrived and waits. */
     static final Semaphore waiting = new Semaphore(0);
 
     private static volatile String heldCaller;
-    private static final AtomicInteger untilHeld = new AtomicInteger();
-    private static volatile CountDownLatch gate = new CountDownLatch(0);
+    /** The opens made from {@link #heldCaller} so far. */
+    private static final AtomicInteger opens = new AtomicInteger();
+    /** What each held open waits for, by its number among the caller's opens. */
+    private static final Map<Integer, CountDownLatch> gates = new ConcurrentHashMap<>();
 
     static String uri(Context context) {
         return "content://" + context.getPackageName() + ".videos/video";
     }
 
     /**
-     * Keep the {@code nth} open made from {@code caller} waiting until {@link #release}.
-     * {@code caller} is a class of this package, or one of its methods as {@code Class.method}.
+     * Keep each of the {@code nths} opens made from {@code caller}, counted from 1, waiting
+     * until it is released. {@code caller} is a class of this package, or one of its methods
+     * as {@code Class.method}.
      */
-    static void hold(String caller, int nth) {
-        gate = new CountDownLatch(1);
-        untilHeld.set(nth);
+    static void hold(String caller, int... nths) {
+        release();
+        opens.set(0);
+        for (int nth : nths) gates.put(nth, new CountDownLatch(1));
         heldCaller = caller;
     }
 
+    /** Let the caller's {@code nth} open go on. The others held stay held. */
+    static void release(int nth) {
+        CountDownLatch gate = gates.remove(nth);
+        if (gate != null) gate.countDown();
+    }
+
+    /** Let every held open go on, and hold no later one. */
     static void release() {
         heldCaller = null;
-        gate.countDown();
+        for (Integer nth : new ArrayList<>(gates.keySet())) release(nth);
     }
 
     static void reset() {
@@ -73,11 +87,11 @@ public class TestVideos extends ContentProvider {
     @Override
     public ParcelFileDescriptor openFile(@NonNull Uri uri, @NonNull String mode) throws FileNotFoundException {
         String caller = heldCaller;
-        CountDownLatch held = gate;
-        if (caller != null && calledFrom(caller) && untilHeld.decrementAndGet() == 0) {
+        CountDownLatch held = caller != null && calledFrom(caller) ? gates.get(opens.incrementAndGet()) : null;
+        if (held != null) {
             waiting.release();
             try {
-                held.await(120, TimeUnit.SECONDS);
+                held.await(180, TimeUnit.SECONDS);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             }

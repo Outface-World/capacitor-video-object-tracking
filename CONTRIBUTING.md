@@ -35,7 +35,7 @@ to how a subject is followed, sampled or lost is made on both, with the same tes
 | `npm run build` | `docgen`, `tsc`, `rollup` |
 | `npm run lint` / `npm run fmt` | ESLint, Prettier (TypeScript and Java) and SwiftLint; `fmt` fixes what it can |
 | `npm test` | Vitest: the web stub, the refusal table and the package's declared versions and permissions |
-| `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, the job files, the order of a job's events and the refusals |
+| `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, the job files, the order of a job's events, a run's standing and the refusals |
 | `npm run test:ios` | XCTest on the Mac (`swift test`): the same suites in Swift, plus the frame reader on generated video files |
 | `npm run verify` | Builds each platform: `verify:ios` (`xcodebuild`), `verify:android` (`./gradlew clean build test`), `verify:web` |
 | `npm run test:android:device` | The instrumented tests on a connected device or emulator: generated video files through `MediaCodec`, and jobs through WorkManager |
@@ -56,7 +56,23 @@ A change to behaviour comes with a test that fails without it.
 - The Android device tests read what a worker or WorkManager records on another thread only
   through a wait (`waitFor`, `waitForWork`). To read between a stop and the stopped worker's
   next frame, a test holds that worker in the rows sink (`heldUntilTheSystemStops`). `TestVideos`
-  is the test app's own `content://` video, which a test can keep from opening and have refuse.
+  is the test app's own `content://` video, which a test can keep from opening, one open at a
+  time, and have refuse.
+- A test that has the system stop a run it holds passes on both sides of WorkManager's wait
+  for the next start. By default the stop lands before the wait is over. The runner argument
+  `stopDelayMs` delays each such stop, and 12000 lands it after. Run both:
+
+  ```shell
+  cd android
+  ./gradlew connectedAndroidTest
+  ./gradlew connectedAndroidTest -Pandroid.testInstrumentationRunnerArguments.stopDelayMs=12000
+  ```
+
+  `npm run test:android:device -- <argument>` does not pass the argument on to Gradle. The
+  delay a run used is in its logcat: "the stop of a held run is delayed".
+- `StandingTest` (JUnit) holds what a run does at each place its worker takes the lock, for
+  every later run that can have started meanwhile. A device test can hold a worker only at the
+  provider and at the rows sink.
 - A refusal is added to `test-vectors/refusals.json` first, then to `TrackRequest` on each
   platform.
 - No test and no part of the plugin makes a network request.

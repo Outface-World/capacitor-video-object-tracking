@@ -13,6 +13,7 @@ import android.graphics.Bitmap;
 import android.media.MediaMetadataRetriever;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.util.Log;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.work.WorkInfo;
@@ -54,6 +55,16 @@ public class TrackOnDeviceTest {
     private static final KnownMotion UPRIGHT = new KnownMotion(180, 320, 90, 30);
     /** 20 s: long enough that a second track is asked for while it runs. */
     private static final KnownMotion LONG = new KnownMotion(320, 180, 600, 30);
+
+    /** The process a job names when the one that took its request has ended. */
+    private static final String EARLIER_PROCESS = "the process before this one";
+
+    /**
+     * How long a test waits before it has the system stop a run it holds, from the runner
+     * argument {@code stopDelayMs}. 12000 puts every such stop after WorkManager's wait for
+     * the next start, which then comes at once.
+     */
+    private static final long STOP_DELAY_MS = Long.parseLong(InstrumentationRegistry.getArguments().getString("stopDelayMs", "0"));
 
     private static File landscape;
     private static File turned;
@@ -97,6 +108,7 @@ public class TrackOnDeviceTest {
 
     @BeforeClass
     public static void writeTheClips() throws Exception {
+        Log.i(TrackWorker.TAG, "device tests: the stop of a held run is delayed " + STOP_DELAY_MS + " ms");
         File folder = new File(context().getFilesDir(), "track-test");
         landscape = SceneVideo.write(new File(folder, "landscape.mp4"), LANDSCAPE, false);
         turned = SceneVideo.write(new File(folder, "turned.mp4"), UPRIGHT, true);
@@ -143,6 +155,13 @@ public class TrackOnDeviceTest {
     public void endTheJobs() throws Exception {
         onRows = null;
         TestVideos.reset();
+        // The latest run of a job to start is the only one that may return without a record of the job's end.
+        for (String id : new ArrayList<>(asked)) {
+            JSONObject failure = jobs.job(id).optJSONObject("failure");
+            if (failure != null && "The job's record is no longer kept".equals(failure.optString("message"))) {
+                sinkError.compareAndSet(null, new AssertionError("a run of " + id + " returned with nothing recorded: " + sentOf(id)));
+            }
+        }
         for (String id : new ArrayList<>(asked)) jobs.cancel(id);
         long until = System.currentTimeMillis() + 60_000;
         for (String id : new ArrayList<>(asked)) {
@@ -397,6 +416,18 @@ public class TrackOnDeviceTest {
         return batches;
     }
 
+    private void waitForBatches(String id, int run, int batches) throws Exception {
+        long until = System.currentTimeMillis() + 120_000;
+        while (batchesOf(id, run) < batches && System.currentTimeMillis() < until) Thread.sleep(50);
+        assertTrue("run " + run + " sends rows: " + sentOf(id), batchesOf(id, run) >= batches);
+    }
+
+    /** How many rows run {@code run} of the job sent. */
+    private int rowsOf(String id, int run) {
+        Integer rows = rowsSoFar.get(id + " " + run);
+        return rows == null ? 0 : rows;
+    }
+
     /** Runs {@code command} as the shell user and returns what it printed. */
     private static String shell(String command) throws Exception {
         ParcelFileDescriptor out = InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand(command);
@@ -641,10 +672,21 @@ public class TrackOnDeviceTest {
         assertEquals(sentOf(id).toString(), 0, batchesOf(id, 4));
     }
 
+    /** Has the system stop a run the test holds where it is, after {@link #STOP_DELAY_MS}. */
+    private static void stopHeld(String id) throws Exception {
+        Thread.sleep(STOP_DELAY_MS);
+        stopBySystem(id);
+    }
+
     /** Stops the run a worker waits in {@link #heldUntilTheSystemStops} for. */
     private void stopTheHeldRun(String id) throws Exception {
         assertTrue("a run reached its rows", atHold.tryAcquire(90, TimeUnit.SECONDS));
-        stopBySystem(id);
+        stopHeld(id);
+    }
+
+    /** Waits for a run to reach an open {@link TestVideos#hold} keeps waiting. */
+    private static void waitForAHeldOpen(String what) throws Exception {
+        assertTrue(what, TestVideos.waiting.tryAcquire(120, TimeUnit.SECONDS));
     }
 
     @Test
@@ -738,27 +780,41 @@ public class TrackOnDeviceTest {
         return request(file, startTimeMs, stream).put("video", TestVideos.uri(context()));
     }
 
-    @Test
-    public void aRunStartedWhileTheStoppedOneIsStillAtAFrameSpeaksAlone() throws Exception {
-        // Run 1 is kept opening its video, as with a provider slow to answer.
-        TestVideos.hold("TrackWorker", 1);
+    /**
+     * Run {@code stopped} is kept opening its video, as with a provider slow to answer, and is
+     * stopped there. The next run tracks to the end with it still where it was.
+     */
+    private void theRunAfterOneStoppedOpeningItsVideoSpeaksAlone(int stopped) throws Exception {
+        TestVideos.hold("TrackWorker", stopped);
         String id = add(contentRequest(longClip, 0, true));
-        assertTrue("run 1 opens its video", TestVideos.waiting.tryAcquire(60, TimeUnit.SECONDS));
-        stopBySystem(id);
-        // WorkManager starts run 2 after its wait, with run 1 still where it was.
-        long until = System.currentTimeMillis() + 90_000;
-        while (batchesOf(id, 2) < 3 && System.currentTimeMillis() < until) Thread.sleep(50);
-        assertTrue("run 2 sends rows", batchesOf(id, 2) >= 3);
+        for (int run = 1; run < stopped; run++) {
+            waitForBatches(id, run, 1);
+            stopBySystem(id);
+        }
+        waitForAHeldOpen("run " + stopped + " opens its video");
+        stopHeld(id);
+        // WorkManager starts the next run after its wait, with the stopped one still where it was.
+        waitForBatches(id, stopped + 1, 3);
         TestVideos.release();
         waitFor(id, "done");
         waitForWork(id, WorkInfo.State.SUCCEEDED);
 
-        // Run 1 said nothing once run 2 had begun: no `queued` among run 2's events.
-        assertEquals(Arrays.asList("queued", "running", "done"), statesOf(id));
-        assertEquals(0, batchesOf(id, 1));
-        int rows = 0;
-        for (String batch : new ArrayList<>(streamed)) rows += new JSONArray(batch).length();
-        assertEquals("the path holds the rows of run 2", jobs.job(id).getJSONObject("path").getJSONArray("rows").length(), rows);
+        // The held run said nothing once the next had started: no `queued` among that run's events.
+        String states = String.join(",", statesOf(id));
+        assertTrue(states, states.matches("queued,running(,queued,running){0," + (stopped - 1) + "},done"));
+        assertEquals(0, batchesOf(id, stopped));
+        int rows = jobs.job(id).getJSONObject("path").getJSONArray("rows").length();
+        assertEquals("the path holds the rows of the run that ended the job", rows, rowsOf(id, stopped + 1));
+    }
+
+    @Test
+    public void aRunStartedWhileTheStoppedOneIsStillAtAFrameSpeaksAlone() throws Exception {
+        theRunAfterOneStoppedOpeningItsVideoSpeaksAlone(1);
+    }
+
+    @Test
+    public void aThirdRunStartedWhileTheStoppedSecondIsStillAtAFrameSpeaksAlone() throws Exception {
+        theRunAfterOneStoppedOpeningItsVideoSpeaksAlone(2);
     }
 
     @Test
@@ -767,9 +823,13 @@ public class TrackOnDeviceTest {
         TestVideos.hold("TrackWorker", TrackWorker.MAX_ATTEMPTS);
         String id = add(contentRequest(longClip, 0, true));
         String behind = add(request(landscape, 1000, false));
-        for (int stop = 1; stop < TrackWorker.MAX_ATTEMPTS; stop++) stopBySystem(id);
-        assertTrue("run 3 opens its video", TestVideos.waiting.tryAcquire(90, TimeUnit.SECONDS));
-        stopBySystem(id);
+        for (int run = 1; run < TrackWorker.MAX_ATTEMPTS; run++) {
+            // A run stopped before it begins opens no video, and the hold counts the opens.
+            waitForBatches(id, run, 1);
+            stopBySystem(id);
+        }
+        waitForAHeldOpen("run 3 opens its video");
+        stopHeld(id);
         // Run 3 cannot say it was stopped. The start WorkManager makes next says it.
         waitFor(id, "failed");
         assertEquals("The system stopped the track 3 times", jobs.job(id).getJSONObject("failure").getString("message"));
@@ -842,7 +902,7 @@ public class TrackOnDeviceTest {
         assertFalse(VideoFile.accessEnded(context(), landscape.getPath()));
         TrackRequest request = TrackRequest.parse(request(landscape, 1000, false).put("video", refused), (video) -> 3000.0);
 
-        String outlived = jobs.add(request, "the process before this one");
+        String outlived = jobs.add(request, EARLIER_PROCESS);
         asked.add(outlived);
         waitFor(outlived, "unknown");
         assertEquals(Arrays.asList("queued", "unknown"), sentOf(outlived));
@@ -857,13 +917,13 @@ public class TrackOnDeviceTest {
 
     @Test
     public void aJobThatOutlivedItsProcessRunsAgain() throws Exception {
-        String byPath = add(request(landscape, 1000, false), "the process before this one");
+        String byPath = add(request(landscape, 1000, false), EARLIER_PROCESS);
         waitFor(byPath, "done");
         assertEquals(LANDSCAPE.frames, jobs.job(byPath).getJSONObject("path").getJSONArray("rows").length());
         assertEquals(Arrays.asList("queued", "running", "done"), statesOf(byPath));
 
         // A content URI its provider still opens for the app.
-        String byUri = add(contentRequest(landscape, 1000, false), "the process before this one");
+        String byUri = add(contentRequest(landscape, 1000, false), EARLIER_PROCESS);
         waitFor(byUri, "done");
         assertEquals(LANDSCAPE.frames, jobs.job(byUri).getJSONObject("path").getJSONArray("rows").length());
         assertEquals(Arrays.asList("queued", "running", "done"), statesOf(byUri));
@@ -879,7 +939,7 @@ public class TrackOnDeviceTest {
             request(landscape, 1000, false).put("video", TestVideos.uri(context())),
             (video) -> 3000.0
         );
-        String id = jobs.add(request, "the process before this one");
+        String id = jobs.add(request, EARLIER_PROCESS);
         asked.add(id);
         assertTrue("the worker asks the provider", TestVideos.waiting.tryAcquire(60, TimeUnit.SECONDS));
 
@@ -906,5 +966,130 @@ public class TrackOnDeviceTest {
         waitForWork(id, WorkInfo.State.SUCCEEDED);
         assertEquals("cancelled", state(id));
         assertEquals(Arrays.asList("queued", "cancelled"), sentOf(id));
+    }
+
+    /**
+     * Asks for a track of the tests' own {@code content://} video as an earlier process took the
+     * request, so each run asks the provider about its access before it begins.
+     */
+    private String addAsAnEarlierProcessDid(File file) throws Exception {
+        return add(contentRequest(file, 0, true), EARLIER_PROCESS);
+    }
+
+    /** The job ended {@code done} by run {@code by}, whose rows are its path, and WorkManager's record agrees. */
+    private void assertDoneBy(String id, int by) throws Exception {
+        waitFor(id, "done");
+        waitForWork(id, WorkInfo.State.SUCCEEDED);
+        assertEquals("done", state(id));
+        List<String> all = sentOf(id);
+        assertEquals("nothing after done: " + all, "done", all.get(all.size() - 1));
+        int rows = jobs.job(id).getJSONObject("path").getJSONArray("rows").length();
+        assertEquals("the path holds the rows of run " + by, rows, rowsOf(id, by));
+    }
+
+    @Test
+    public void aRunStoppedWhileTheProviderIsAskedLeavesTheNextRunItsJob() throws Exception {
+        TestVideos.hold("VideoFile.accessEnded", 1);
+        String id = addAsAnEarlierProcessDid(longClip);
+        waitForAHeldOpen("run 1 asks the provider");
+        stopHeld(id);
+        // Run 2 tracks with run 1 still at the provider.
+        waitForBatches(id, 2, 3);
+        TestVideos.release();
+        // Run 1 leaves the provider with run 2 some frames further on.
+        waitForBatches(id, 2, batchesOf(id, 2) + 3);
+
+        assertDoneBy(id, 2);
+        assertEquals(Arrays.asList("queued", "running", "done"), statesOf(id));
+        assertEquals(0, batchesOf(id, 1));
+    }
+
+    @Test
+    public void aStoppedSecondRunLeavingTheProviderDoesNotFailAThirdThatRuns() throws Exception {
+        TestVideos.hold("VideoFile.accessEnded", 2);
+        String id = addAsAnEarlierProcessDid(longClip);
+        waitForBatches(id, 1, 1);
+        stopBySystem(id);
+        waitForAHeldOpen("run 2 asks the provider");
+        stopHeld(id);
+        // Run 3 tracks with run 2 still at the provider.
+        waitForBatches(id, 3, 3);
+        TestVideos.release();
+        waitForBatches(id, 3, batchesOf(id, 3) + 3);
+
+        assertDoneBy(id, 3);
+        // Run 1 sent `queued` unless run 2 had started by its next frame. Run 2 sent nothing.
+        String states = String.join(",", statesOf(id));
+        assertTrue(states, states.matches("queued,running(,queued,running)?,done"));
+        assertEquals(0, batchesOf(id, 2));
+    }
+
+    @Test
+    public void aThirdRunStoppedWhileTheProviderIsAskedFailsTheJob() throws Exception {
+        TestVideos.hold("VideoFile.accessEnded", TrackWorker.MAX_ATTEMPTS);
+        String id = addAsAnEarlierProcessDid(longClip);
+        String behind = add(request(landscape, 1000, false));
+        for (int run = 1; run < TrackWorker.MAX_ATTEMPTS; run++) {
+            waitForBatches(id, run, 1);
+            stopBySystem(id);
+        }
+        waitForAHeldOpen("run 3 asks the provider");
+        stopHeld(id);
+        // Run 3 cannot say it was stopped. The start WorkManager makes next says it, and asks no provider.
+        waitFor(id, "failed");
+        assertEquals("The system stopped the track 3 times", jobs.job(id).getJSONObject("failure").getString("message"));
+        waitForWork(id, WorkInfo.State.SUCCEEDED);
+        TestVideos.release();
+        // By now run 3 has left the provider and found the job failed.
+        waitFor(behind, "done");
+
+        assertEquals("failed", state(id));
+        // Run 2 sent `queued` unless run 3 had started by its next frame. Run 3 never began.
+        String states = String.join(",", statesOf(id));
+        assertTrue(states, states.matches("queued,running(,queued,running)?(,queued)?,failed"));
+        assertEquals(sentOf(id).toString(), 0, batchesOf(id, 3) + batchesOf(id, 4));
+        assertFalse(files(id).contains(".json"));
+    }
+
+    @Test
+    public void aRunStoppedWhileTheProviderIsAskedAndAnsweredAtOnceIsQueuedAgain() throws Exception {
+        TestVideos.hold("VideoFile.accessEnded", 1);
+        String id = addAsAnEarlierProcessDid(longClip);
+        waitForAHeldOpen("run 1 asks the provider");
+        stopHeld(id);
+        TestVideos.release();
+
+        assertDoneBy(id, 2);
+        // The stopped run never said `running`: `queued` again before the next run started, nothing after.
+        assertEquals(Arrays.asList("queued", "running", "done"), statesOf(id));
+        assertEquals(0, batchesOf(id, 1));
+    }
+
+    /** Runs 1 and 2 both wait on the provider, run 1 stopped. The provider answers {@code first} first. */
+    private void ofTwoRunsAtTheProviderTheLaterSpeaks(int first) throws Exception {
+        TestVideos.hold("VideoFile.accessEnded", 1, 2);
+        String id = addAsAnEarlierProcessDid(longClip);
+        waitForAHeldOpen("run 1 asks the provider");
+        stopHeld(id);
+        waitForAHeldOpen("run 2 asks the provider");
+        TestVideos.release(first);
+        // The run answered first is past the provider before the other is answered.
+        if (first == 2) waitForBatches(id, 2, 3);
+        else Thread.sleep(3000);
+        TestVideos.release();
+
+        assertDoneBy(id, 2);
+        assertEquals(Arrays.asList("queued", "running", "done"), statesOf(id));
+        assertEquals(0, batchesOf(id, 1));
+    }
+
+    @Test
+    public void ofTwoRunsAtTheProviderTheLaterSpeaksWhenItIsAnsweredFirst() throws Exception {
+        ofTwoRunsAtTheProviderTheLaterSpeaks(2);
+    }
+
+    @Test
+    public void ofTwoRunsAtTheProviderTheLaterSpeaksWhenItIsAnsweredLast() throws Exception {
+        ofTwoRunsAtTheProviderTheLaterSpeaks(1);
     }
 }
