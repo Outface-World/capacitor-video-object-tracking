@@ -88,8 +88,14 @@ public struct TrackRequest: Equatable {
     }
 
     /// The box, the points and the detection as given, any of them nil.
-    private static func subjects(_ options: [String: Any]) throws
-        -> (box: [Float]?, points: [Float]?, detected: [Float]?, label: String?) {
+    private struct Given {
+        var box: [Float]?
+        var points: [Float]?
+        var detected: [Float]?
+        var label: String?
+    }
+
+    private static func subjects(_ options: [String: Any]) throws -> Given {
         let box = try present(options, "box").map { try Self.box($0, "box") }
         var points: [Float]?
         if let value = present(options, "points") {
@@ -111,7 +117,7 @@ public struct TrackRequest: Equatable {
             guard let text = present(subject, "label") as? String else { throw Refusal.invalid("subject.label is required") }
             label = text
         }
-        return (box, points, detected, label)
+        return Given(box: box, points: points, detected: detected, label: label)
     }
 
     private static func subject(box: [Float]?, points: [Float]?, detected: [Float]?) throws -> TrackSubject {

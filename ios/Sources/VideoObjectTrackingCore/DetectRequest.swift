@@ -32,21 +32,36 @@ public struct DetectRequest {
         return value
     }
 
+    /// The `labels` option: nil when absent, else a list of at least one string.
+    private static func wanted(_ value: Any?) throws -> [String]? {
+        guard let value = value, !(value is NSNull) else { return nil }
+        guard let list = value as? [Any] else { throw Refusal.invalid("labels is not a list") }
+        guard !list.isEmpty else { throw Refusal.invalid("labels is empty: leave it out to keep every label") }
+        return try list.enumerated().map { i, item in
+            guard let label = item as? String else { throw Refusal.invalid("labels[\(i)] is not a string") }
+            return label
+        }
+    }
+
+    /// Which of `names` are `wanted`, by index; `unknown-label` for a label the model does not name.
+    private static func keep(_ wanted: [String], of names: [String]) throws -> [Bool] {
+        var chosen = [Bool](repeating: false, count: names.count)
+        for label in wanted {
+            guard let index = names.firstIndex(of: label) else {
+                throw Refusal(code: "unknown-label", message: "The model has no label \(label)")
+            }
+            chosen[index] = true
+        }
+        return chosen
+    }
+
     /// `labels`: a loaded model's labels, or nil when no model of the id is loaded. `durationMs`:
     /// the video's duration, or nil when the device cannot read it as video.
     public init(_ options: [String: Any], labels: (String) -> [String]?, durationMs: (String) -> Double?) throws {
         let modelId = try Self.string(options, "modelId")
         let video = try Self.string(options, "video")
         let timeMs = try Self.number(options, "timeMs", required: true) ?? 0
-        var wanted: [String]?
-        if let value = options["labels"], !(value is NSNull) {
-            guard let list = value as? [Any] else { throw Refusal.invalid("labels is not a list") }
-            guard !list.isEmpty else { throw Refusal.invalid("labels is empty: leave it out to keep every label") }
-            wanted = try list.enumerated().map { i, item in
-                guard let label = item as? String else { throw Refusal.invalid("labels[\(i)] is not a string") }
-                return label
-            }
-        }
+        let wanted = try Self.wanted(options["labels"])
         let minConfidence = try Self.number(options, "minConfidence", required: false)
         let maxResults = try Self.number(options, "maxResults", required: false)
         if let max = maxResults, max != max.rounded() { throw Refusal.invalid("maxResults is not a whole number") }
@@ -59,17 +74,7 @@ public struct DetectRequest {
         }
 
         guard let names = labels(modelId) else { throw Refusal(code: "unknown-model", message: "No model \(modelId) is loaded") }
-        var keep: [Bool]?
-        if let wanted = wanted {
-            var chosen = [Bool](repeating: false, count: names.count)
-            for label in wanted {
-                guard let index = names.firstIndex(of: label) else {
-                    throw Refusal(code: "unknown-label", message: "The model has no label \(label)")
-                }
-                chosen[index] = true
-            }
-            keep = chosen
-        }
+        let keep = try wanted.map { try Self.keep($0, of: names) }
         let confidence = minConfidence ?? Double(YoloxDecoder.defaultMinConfidence)
         guard confidence >= 0, confidence <= 1 else {
             throw Refusal(code: "confidence-outside-range", message: "minConfidence is not between 0 and 1")

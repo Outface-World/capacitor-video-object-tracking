@@ -113,10 +113,26 @@ public enum YoloxDecoder {
         }
     }
 
+    /// What to return: `keep`, the label indexes, or nil for all.
+    public struct Options {
+        let keep: [Bool]?
+        let minConfidence: Float
+        let maxResults: Int
+
+        public init(keep: [Bool]?, minConfidence: Float, maxResults: Int) {
+            self.keep = keep
+            self.minConfidence = minConfidence
+            self.maxResults = maxResults
+        }
+    }
+
     /// `output`: one row of `5 + labels` values per anchor. `frameWidth` × `frameHeight`: the frame
-    /// as displayed, fitted into the input from its top left. `keep`: the label indexes to return, or nil for all.
+    /// as displayed, fitted into the input from its top left.
     public static func decode(_ output: [Float], layout: YoloxLayout, labels: [String], frameWidth: Int, frameHeight: Int,
-                              keep: [Bool]?, minConfidence: Float, maxResults: Int) -> [Detection] {
+                              _ options: Options) -> [Detection] {
+        let keep = options.keep
+        let minConfidence = options.minConfidence
+        let maxResults = options.maxResults
         let stride = YoloxLayout.head + labels.count
         let fw = Float(frameWidth)
         let fh = Float(frameHeight)
@@ -154,8 +170,19 @@ public enum YoloxDecoder {
                 }
             }
         }
+        let kept = suppress(candidates, maxResults: maxResults)
+        return kept.map {
+            Detection(label: labels[$0.label], confidence: $0.score, x: $0.x0 / fw, y: $0.y0 / fh,
+                      width: ($0.x1 - $0.x0) / fw, height: ($0.y1 - $0.y0) / fh)
+        }
+    }
+
+    /// The most confident first, each box overlapping a kept one too much dropped, at most `maxResults`.
+    private static func suppress(_ candidates: [Candidate], maxResults: Int) -> [Candidate] {
         // Stable, as Java's List.sort is, so equal scores keep the output's order on both platforms.
-        let sorted = candidates.enumerated().sorted { $0.element.score != $1.element.score ? $0.element.score > $1.element.score : $0.offset < $1.offset }
+        let sorted = candidates.enumerated().sorted {
+            $0.element.score != $1.element.score ? $0.element.score > $1.element.score : $0.offset < $1.offset
+        }
         var kept: [Candidate] = []
         for (_, candidate) in sorted {
             if kept.count >= maxResults { break }
@@ -165,9 +192,6 @@ public enum YoloxDecoder {
             }
             if !same { kept.append(candidate) }
         }
-        return kept.map {
-            Detection(label: labels[$0.label], confidence: $0.score, x: $0.x0 / fw, y: $0.y0 / fh,
-                      width: ($0.x1 - $0.x0) / fw, height: ($0.y1 - $0.y0) / fh)
-        }
+        return kept
     }
 }

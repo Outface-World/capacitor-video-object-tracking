@@ -141,7 +141,8 @@ public class TfliteFileTest {
         return w.done();
     }
 
-    private static final String DESCRIPTION = "{\"outputType\":\"yolox\",\"labels\":[\"person\"],\"inputSize\":{\"width\":416,\"height\":416}}";
+    private static final String DESCRIPTION =
+        "{\"outputType\":\"yolox\",\"labels\":[\"person\"],\"inputSize\":{\"width\":416,\"height\":416}}";
 
     @Test
     public void aModelIsKnownByItsFileIdentifier() {

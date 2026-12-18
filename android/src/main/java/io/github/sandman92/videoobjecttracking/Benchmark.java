@@ -27,7 +27,7 @@ final class Benchmark {
 
     /** Input values spread over the 0–255 the plugin feeds a model, the same on every call. */
     static void generate(float[] input) {
-        for (int i = 0; i < input.length; i++) input[i] = (int) ((i * 2654435761L) >>> 24 & 0xff);
+        for (int i = 0; i < input.length; i++) input[i] = (int) (((i * 2654435761L) >>> 24) & 0xff);
     }
 
     static Benchmark run(ModelRunner runner, float[] input, float[] output, int warmUpRuns, int runs, Clock clock) throws Exception {

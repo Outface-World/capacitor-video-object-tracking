@@ -162,9 +162,10 @@ final class ModelTests: XCTestCase {
             let keep = (options["labels"] as? [String]).map { wanted in labels.map(wanted.contains) }
             let frame = try XCTUnwrap(item["frame"] as? [String: Int])
             let found = YoloxDecoder.decode(output, layout: layout, labels: labels, frameWidth: frame["width"]!,
-                                            frameHeight: frame["height"]!, keep: keep,
-                                            minConfidence: Float(options["minConfidence"] as? Double ?? 0.25),
-                                            maxResults: options["maxResults"] as? Int ?? 100)
+                                            frameHeight: frame["height"]!,
+                                            YoloxDecoder.Options(keep: keep,
+                                                                 minConfidence: Float(options["minConfidence"] as? Double ?? 0.25),
+                                                                 maxResults: options["maxResults"] as? Int ?? 100))
             let expected = try XCTUnwrap(item["expected"] as? [[String: Any]])
             XCTAssertEqual(found.count, expected.count, "\(name): \(found)")
             for (want, have) in zip(expected, found.map(\.json)) {
@@ -201,7 +202,7 @@ final class ModelTests: XCTestCase {
         let bytes = frame(4, 2) { x, y in UInt8(10 * (y * 4 + x + 1)) }
         var out = [Float](repeating: -1, count: 3 * 16)
         bytes.withUnsafeBufferPointer {
-            Letterbox.fill(bgra: $0, codedWidth: 4, codedHeight: 2, rowBytes: 16, turn: .right, width: 4, height: 4,
+            Letterbox.fill(Letterbox.Frame(bgra: $0, width: 4, height: 2, rowBytes: 16, turn: .right), width: 4, height: 4,
                            channelsFirst: false, out: &out)
         }
         // Shown (0, 0) is coded (0, 1); shown (1, 0) is coded (0, 0); shown (1, 3) is coded (3, 0).
@@ -221,7 +222,7 @@ final class ModelTests: XCTestCase {
         let bytes = frame(2, 1) { _, _ in 7 }
         var out = [Float](repeating: -1, count: 3 * 4)
         bytes.withUnsafeBufferPointer {
-            Letterbox.fill(bgra: $0, codedWidth: 2, codedHeight: 1, rowBytes: 8, turn: .none, width: 2, height: 2,
+            Letterbox.fill(Letterbox.Frame(bgra: $0, width: 2, height: 1, rowBytes: 8, turn: .none), width: 2, height: 2,
                            channelsFirst: true, out: &out)
         }
         XCTAssertEqual(out, [7, 7, 114, 114, 1, 1, 114, 114, 2, 2, 114, 114])

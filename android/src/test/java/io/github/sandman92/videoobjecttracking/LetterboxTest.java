@@ -33,7 +33,10 @@ public class LetterboxTest {
     @Test
     public void aTurnedFrameIsReadUpright() {
         // Coded 4 × 2, shown 2 × 4 after a quarter turn clockwise: the coded bottom row is the shown left column.
-        int[][] luma = { { 20, 40, 60, 80 }, { 100, 120, 140, 160 } };
+        int[][] luma = {
+            { 20, 40, 60, 80 },
+            { 100, 120, 140, 160 }
+        };
         int[] coded = new int[2];
         Letterbox.Yuv turned = frame(4, 2, 90, luma);
         assertEquals(2, turned.shownWidth());

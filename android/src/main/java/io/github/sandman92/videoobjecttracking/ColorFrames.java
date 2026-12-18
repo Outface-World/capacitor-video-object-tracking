@@ -51,7 +51,9 @@ final class ColorFrames {
                 }
             }
             if (format == null) throw new FrameReader.Unreadable("no video track");
-            int rotation = format.containsKey(MediaFormat.KEY_ROTATION) ? ((format.getInteger(MediaFormat.KEY_ROTATION) % 360) + 360) % 360 : 0;
+            int rotation = format.containsKey(MediaFormat.KEY_ROTATION)
+                ? ((format.getInteger(MediaFormat.KEY_ROTATION) % 360) + 360) % 360
+                : 0;
             long target = shownAt(extractor, timeUs);
             if (target == Long.MIN_VALUE) throw new FrameReader.Unreadable("no frames");
 
@@ -97,7 +99,8 @@ final class ColorFrames {
     }
 
     private static Frame decode(MediaExtractor extractor, MediaCodec codec, long target, int rotation)
-        throws FrameReader.Unreadable, InterruptedException {
+        throws FrameReader.Unreadable, InterruptedException
+    {
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         boolean inputDone = false;
         FrameSource.Stall stall = new FrameSource.Stall(SystemClock.uptimeMillis());

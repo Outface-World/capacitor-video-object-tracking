@@ -103,6 +103,11 @@ public class TrackRequestTest {
         assertTrue(request.isBox);
         assertArrayEquals(new float[] { 0.25f, 0.5f, 0.125f, 0.25f }, request.coords, 0f);
         assertEquals("chair", request.label);
-        assertNull(TrackRequest.parse(new JSONObject(options.toString()).put("subject", JSONObject.NULL).put("box", options.getJSONObject("subject").get("box")), (video) -> 10000.0).label);
+        assertNull(
+            TrackRequest.parse(
+                new JSONObject(options.toString()).put("subject", JSONObject.NULL).put("box", options.getJSONObject("subject").get("box")),
+                (video) -> 10000.0
+            ).label
+        );
     }
 }

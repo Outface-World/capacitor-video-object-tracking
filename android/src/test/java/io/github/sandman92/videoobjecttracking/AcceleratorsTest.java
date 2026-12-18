@@ -51,13 +51,20 @@ public class AcceleratorsTest {
     @Test
     public void aModelTheGpuTakesAndRunsStaysOnTheGpu() throws Exception {
         Fake gpu = new Fake(false);
-        Accelerators.Chosen chosen = Accelerators.open(() -> gpu, () -> {
-            throw new AssertionError("opened on the CPU");
-        });
+        Accelerators.Chosen chosen = Accelerators.open(
+            () -> gpu,
+            () -> {
+                throw new AssertionError("opened on the CPU");
+            }
+        );
         assertEquals("gpu", chosen.accelerator);
-        Accelerators.Chosen settled = Accelerators.settle(chosen, () -> {
-            throw new AssertionError("opened on the CPU");
-        }, ONCE);
+        Accelerators.Chosen settled = Accelerators.settle(
+            chosen,
+            () -> {
+                throw new AssertionError("opened on the CPU");
+            },
+            ONCE
+        );
         assertSame(chosen, settled);
         assertFalse(gpu.closed);
     }
@@ -65,9 +72,12 @@ public class AcceleratorsTest {
     @Test
     public void aModelTheGpuRefusesRunsOnTheCpu() throws Exception {
         Fake cpu = new Fake(false);
-        Accelerators.Chosen chosen = Accelerators.open(() -> {
-            throw new IllegalArgumentException("unsupported op");
-        }, () -> cpu);
+        Accelerators.Chosen chosen = Accelerators.open(
+            () -> {
+                throw new IllegalArgumentException("unsupported op");
+            },
+            () -> cpu
+        );
         assertEquals("cpu", chosen.accelerator);
         assertSame(cpu, chosen.runner);
     }
@@ -75,9 +85,12 @@ public class AcceleratorsTest {
     @Test
     public void aMissingGpuLibraryIsARefusalToo() throws Exception {
         Fake cpu = new Fake(false);
-        Accelerators.Chosen chosen = Accelerators.open(() -> {
-            throw new UnsatisfiedLinkError("no libtensorflowlite_gpu_jni");
-        }, () -> cpu);
+        Accelerators.Chosen chosen = Accelerators.open(
+            () -> {
+                throw new UnsatisfiedLinkError("no libtensorflowlite_gpu_jni");
+            },
+            () -> cpu
+        );
         assertEquals("cpu", chosen.accelerator);
     }
 
@@ -102,9 +115,13 @@ public class AcceleratorsTest {
     public void aFailureOnTheCpuIsThrownAndItsRunnerClosed() throws Exception {
         Fake cpu = new Fake(true);
         try {
-            Accelerators.settle(new Accelerators.Chosen(cpu, "cpu"), () -> {
-                throw new AssertionError("opened again");
-            }, ONCE);
+            Accelerators.settle(
+                new Accelerators.Chosen(cpu, "cpu"),
+                () -> {
+                    throw new AssertionError("opened again");
+                },
+                ONCE
+            );
             fail();
         } catch (IllegalStateException failed) {
             assertTrue(cpu.closed);

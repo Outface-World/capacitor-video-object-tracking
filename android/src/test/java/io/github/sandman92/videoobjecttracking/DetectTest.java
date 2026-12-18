@@ -33,11 +33,7 @@ public class DetectTest {
             String code = c.isNull("code") ? null : c.getString("code");
             Double duration = c.isNull("durationMs") ? null : c.getDouble("durationMs");
             try {
-                DetectRequest.parse(
-                    c.getJSONObject("options"),
-                    models::get,
-                    (video) -> duration
-                );
+                DetectRequest.parse(c.getJSONObject("options"), models::get, (video) -> duration);
                 assertNull(name, code);
             } catch (Refusal refusal) {
                 assertEquals(name, code, refusal.code);
@@ -59,7 +55,9 @@ public class DetectTest {
         assertEquals(100, request.maxResults);
 
         request = DetectRequest.parse(
-            new JSONObject("{\"modelId\":\"m1\",\"video\":\"/v.mp4\",\"timeMs\":1.5,\"labels\":[\"chair\"],\"minConfidence\":0,\"maxResults\":2}"),
+            new JSONObject(
+                "{\"modelId\":\"m1\",\"video\":\"/v.mp4\",\"timeMs\":1.5,\"labels\":[\"chair\"],\"minConfidence\":0,\"maxResults\":2}"
+            ),
             (id) -> new String[] { "person", "chair" },
             (video) -> 10000.0
         );
@@ -83,7 +81,9 @@ public class DetectTest {
             int row = YoloxLayout.HEAD + labels.length;
             YoloxLayout layout = YoloxLayout.check(
                 description,
-                Collections.singletonList(new YoloxLayout.Tensor("float32", new int[] { 1, description.inputHeight, description.inputWidth, 3 })),
+                Collections.singletonList(
+                    new YoloxLayout.Tensor("float32", new int[] { 1, description.inputHeight, description.inputWidth, 3 })
+                ),
                 Collections.singletonList(new YoloxLayout.Tensor("float32", new int[] { 1, anchors, row }))
             );
             float[] output = new float[anchors * row];

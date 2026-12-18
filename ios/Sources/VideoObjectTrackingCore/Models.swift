@@ -19,8 +19,8 @@ final class CoreMLRunner: ModelRunner {
         let description = model.modelDescription
         let inputNames = description.inputDescriptionsByName.keys.sorted()
         let outputNames = description.outputDescriptionsByName.keys.sorted()
-        inputs = inputNames.map { Self.tensor(description.inputDescriptionsByName[$0]!) }
-        outputs = outputNames.map { Self.tensor(description.outputDescriptionsByName[$0]!) }
+        inputs = inputNames.compactMap { description.inputDescriptionsByName[$0].map(Self.tensor) }
+        outputs = outputNames.compactMap { description.outputDescriptionsByName[$0].map(Self.tensor) }
         inputName = inputNames.first ?? ""
         outputName = outputNames.first ?? ""
         if let constraint = description.inputDescriptionsByName[inputName]?.multiArrayConstraint,
@@ -58,7 +58,9 @@ final class CoreMLRunner: ModelRunner {
         guard let array = inputArray else { throw Refusal(code: "failed", message: "The model's input is not float32") }
         // Made by `init` with no padding, so its floats are contiguous.
         let count = min(input.count, array.count)
-        input.withUnsafeBufferPointer { _ = memcpy(array.dataPointer, $0.baseAddress!, count * 4) }
+        input.withUnsafeBufferPointer { source in
+            if let base = source.baseAddress { memcpy(array.dataPointer, base, count * 4) }
+        }
         let features = try MLDictionaryFeatureProvider(dictionary: [inputName: MLFeatureValue(multiArray: array)])
         let result = try model.prediction(from: features)
         guard let out = result.featureValue(for: outputName)?.multiArrayValue else {
@@ -87,11 +89,12 @@ final class CoreMLRunner: ModelRunner {
         }
         let source = array.dataPointer.assumingMemoryBound(to: Float.self)
         output.withUnsafeMutableBufferPointer { target in
+            guard let start = target.baseAddress else { return }
             var at = 0
             for row in 0..<shape[1] {
                 let base = row * strides[1]
                 if strides[2] == 1 {
-                    memcpy(target.baseAddress! + at, source + base, shape[2] * 4)
+                    memcpy(start + at, source + base, shape[2] * 4)
                     at += shape[2]
                 } else {
                     for column in 0..<shape[2] {
@@ -240,26 +243,33 @@ public final class Models {
             var found: Set<String> = []
             Task.detached {
                 defer { done.signal() }
-                guard let plan = try? await MLComputePlan.load(contentsOf: compiled, configuration: configuration) else { return }
-                switch plan.modelStructure {
-                case let .program(program):
-                    for function in program.functions.values {
-                        for operation in function.block.operations {
-                            if let device = plan.deviceUsage(for: operation)?.preferred { found.insert(name(device)) }
-                        }
-                    }
-                case let .neuralNetwork(network):
-                    for layer in network.layers {
-                        if let device = plan.deviceUsage(for: layer)?.preferred { found.insert(name(device)) }
-                    }
-                default:
-                    break
+                if let plan = try? await MLComputePlan.load(contentsOf: compiled, configuration: configuration) {
+                    found = preferred(plan)
                 }
             }
             done.wait()
             if !found.isEmpty { return allowed.filter(found.contains) }
         }
         return allowed
+    }
+
+    /// The accelerators the plan prefers for any of the model's operations or layers.
+    @available(iOS 17.4, macOS 14.4, *)
+    private static func preferred(_ plan: MLComputePlan) -> Set<String> {
+        var found: Set<String> = []
+        switch plan.modelStructure {
+        case let .program(program):
+            for operation in program.functions.values.flatMap(\.block.operations) {
+                if let device = plan.deviceUsage(for: operation)?.preferred { found.insert(name(device)) }
+            }
+        case let .neuralNetwork(network):
+            for layer in network.layers {
+                if let device = plan.deviceUsage(for: layer)?.preferred { found.insert(name(device)) }
+            }
+        default:
+            break
+        }
+        return found
     }
 
     @available(iOS 17, macOS 14, *)
@@ -277,8 +287,9 @@ public final class Models {
         let frame = try ColorFrames.fill(url: request.url, timeUs: request.timeUs, layout: model.layout, out: &model.input)
         try model.runner.run(model.input, &model.output)
         let found = YoloxDecoder.decode(model.output, layout: model.layout, labels: model.description.labels,
-                                        frameWidth: frame.width, frameHeight: frame.height, keep: request.keep,
-                                        minConfidence: request.minConfidence, maxResults: request.maxResults)
+                                        frameWidth: frame.width, frameHeight: frame.height,
+                                        YoloxDecoder.Options(keep: request.keep, minConfidence: request.minConfidence,
+                                                             maxResults: request.maxResults))
         return ["timeMs": Double(frame.timeUs) / 1000, "detections": found.map(\.json)]
     }
 
@@ -303,7 +314,7 @@ public enum DeviceInfo {
         var system = utsname()
         uname(&system)
         return withUnsafeBytes(of: &system.machine) { bytes in
-            String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+            String(bytes: bytes.prefix { $0 != 0 }, encoding: .utf8) ?? ""
         }
     }
 
