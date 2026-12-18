@@ -34,8 +34,9 @@ app's bundle. Neither model is committed. From the repository's root:
   not trained: it finds bright patches on a dark ground, with the labels `bright` and `dark`, and
   finds the chair of the object clip as several boxes. It needs no download.
 
-Run `npm run sync` again after either. On iOS, **Pick a model file** takes a `.mlpackage` or
-`.mlmodelc` that the Files app shows as one item.
+Run `npm run sync` again after either. On Android, **Pick a model file** copies the picked
+`.tflite` to the app's cache first, since `loadModel()` takes a file and the picker gives a
+`content://` URI.
 
 ## Run it
 
@@ -68,7 +69,7 @@ a box round the card, and again with three points on it.
 
 - `@capawesome/capacitor-file-picker` to pick a video. It returns a content URI on Android and a
   file path on iOS, and `track()` takes either.
-- `@capacitor/filesystem` to copy the clips to files.
+- `@capacitor/filesystem` to copy the clips, and a model picked on Android, to files.
 
 ## The object clip
 

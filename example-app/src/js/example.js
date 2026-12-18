@@ -80,11 +80,14 @@ function show(src, path) {
   refresh();
 }
 
-/** Copies a bundled clip to a file, since the plugin reads files and a web asset is not one. */
-async function clipFile(url, name) {
+/**
+ * Copies what `url` serves to a file in the cache, since the plugin reads files and a web asset is
+ * not one. A copy of the same size is kept unless `again`.
+ */
+async function cacheFile(url, name, again = false) {
   const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
   const stat = await Filesystem.stat({ path: name, directory: Directory.Cache }).catch(() => undefined);
-  if (!stat || stat.size !== bytes.length) {
+  if (again || !stat || stat.size !== bytes.length) {
     // A multiple of three bytes at a time, so each piece is base64 with no padding inside the file.
     const piece = 3 * 128 * 1024;
     for (let at = 0; at < bytes.length; at += piece) {
@@ -104,7 +107,7 @@ for (const [button, url, name] of [
   $(button).addEventListener('click', async () => {
     try {
       say('Copying the clip…');
-      show(url, await clipFile(url, name));
+      show(url, await cacheFile(url, name));
     } catch (error) {
       say(`The clip could not be copied: ${error.message}`, true);
     }
@@ -167,7 +170,13 @@ $('load').addEventListener('click', () => {
 $('pick-model').addEventListener('click', async () => {
   try {
     const { files } = await FilePicker.pickFiles({ limit: 1 });
-    if (files[0]?.path) load(files[0].path, files[0].name);
+    const picked = files[0];
+    if (!picked?.path) return;
+    // loadModel() takes a file, and Android's picker gives a content:// URI.
+    const path = picked.path.startsWith('content://')
+      ? await cacheFile(Capacitor.convertFileSrc(picked.path), `picked-${picked.name}`, true)
+      : picked.path;
+    load(path, picked.name);
   } catch (error) {
     if (!/cancel/i.test(error.message)) say(`No model was picked: ${error.message}`, true);
   }
