@@ -114,7 +114,7 @@ The tests and the example app use YOLOX-Nano at 416 × 416, trained on COCO's 80
 
 ### App size
 
-LiteRT and its GPU delegate are dependencies of the plugin on Android, so every app that uses the plugin carries them, also one that only tracks. Their native libraries add, before compression, 7.1 MB for `arm64-v8a` (`libtensorflowlite_jni.so` 4.5 MB, `libtensorflowlite_gpu_jni.so` 2.6 MB), 4.2 MB for `armeabi-v7a` 9.0 MB for `x86_64` and 9.4 MB for `x86`. An app bundle delivers each device its own ABI only. The GPU delegate's manifest declares the system's OpenCL libraries as optional native libraries. iOS adds nothing: Core ML is part of the system.
+LiteRT and its GPU delegate are dependencies of the plugin on Android, so every app that uses the plugin carries them, also one that only tracks. Their native libraries add, before compression, 7.1 MB for `arm64-v8a` (`libtensorflowlite_jni.so` 4.5 MB, `libtensorflowlite_gpu_jni.so` 2.6 MB), 4.2 MB for `armeabi-v7a`, 9.0 MB for `x86_64` and 9.4 MB for `x86`. An app bundle delivers each device its own ABI only. The GPU delegate's manifest declares the system's OpenCL libraries as optional native libraries. iOS adds nothing: Core ML is part of the system.
 
 ## Android permissions
 
