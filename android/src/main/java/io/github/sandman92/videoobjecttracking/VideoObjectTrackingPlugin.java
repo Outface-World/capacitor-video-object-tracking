@@ -155,9 +155,10 @@ public class VideoObjectTrackingPlugin extends Plugin {
             } catch (Refusal refusal) {
                 thread.shutdown();
                 call.reject(refusal.getMessage(), refusal.code);
-            } catch (Exception error) {
+            } catch (Exception | Error error) {
+                // An Error too: it would end the model's thread and the app's process unanswered.
                 thread.shutdown();
-                call.reject("The model could not be loaded: " + error.getMessage(), "load-failed", error);
+                call.reject("The model could not be loaded: " + error.getMessage(), "load-failed", cause(error));
             }
         });
     }
@@ -165,7 +166,7 @@ public class VideoObjectTrackingPlugin extends Plugin {
     @PluginMethod
     public void unloadModel(PluginCall call) {
         String id = call.getString("modelId");
-        if (id == null) {
+        if (id == null || id.isEmpty()) {
             call.reject("modelId is required", "invalid-options");
             return;
         }
@@ -205,8 +206,8 @@ public class VideoObjectTrackingPlugin extends Plugin {
                 call.resolve(JSObject.fromJSONObject(Models.detect(context, model, request)));
             } catch (FrameReader.Unreadable unreadable) {
                 call.reject("The device cannot read this file as video: " + unreadable.getMessage(), "unreadable-video");
-            } catch (Exception error) {
-                call.reject("Detection failed: " + error.getMessage(), "failed", error);
+            } catch (Exception | Error error) {
+                call.reject("Detection failed: " + error.getMessage(), "failed", cause(error));
             }
         };
         if (model != null) {
@@ -228,7 +229,7 @@ public class VideoObjectTrackingPlugin extends Plugin {
     @PluginMethod
     public void benchmark(PluginCall call) {
         String id = call.getString("modelId");
-        if (id == null) {
+        if (id == null || id.isEmpty()) {
             call.reject("modelId is required", "invalid-options");
             return;
         }
@@ -240,9 +241,14 @@ public class VideoObjectTrackingPlugin extends Plugin {
         model.thread.execute(() -> {
             try {
                 call.resolve(JSObject.fromJSONObject(Models.benchmark(model)));
-            } catch (Exception error) {
-                call.reject("The model could not be run: " + error.getMessage(), "failed", error);
+            } catch (Exception | Error error) {
+                call.reject("The model could not be run: " + error.getMessage(), "failed", cause(error));
             }
         });
+    }
+
+    /** {@code PluginCall.reject} takes an Exception, so an Error is wrapped in one. */
+    private static Exception cause(Throwable error) {
+        return error instanceof Exception ? (Exception) error : new Exception(error);
     }
 }

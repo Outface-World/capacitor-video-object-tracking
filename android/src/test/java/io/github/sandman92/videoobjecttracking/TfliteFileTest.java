@@ -193,4 +193,26 @@ public class TfliteFileTest {
         assertNull(TfliteFile.metadata(wild, TfliteFile.ENTRY));
         assertNull(TfliteFile.metadata(ByteBuffer.allocate(2), TfliteFile.ENTRY));
     }
+
+    /** Where the length written before {@code text}'s UTF-8 bytes is. */
+    private static int lengthBefore(ByteBuffer file, String text) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        search: for (int at = 0; at + 4 + bytes.length <= file.limit(); at++) {
+            if (file.getInt(at) != bytes.length) continue;
+            for (int i = 0; i < bytes.length; i++) if (file.get(at + 4 + i) != bytes[i]) continue search;
+            return at;
+        }
+        throw new AssertionError("no " + text);
+    }
+
+    @Test
+    public void aLengthPastTheEndOfTheFileIsNullNotAnError() {
+        // Near Integer.MAX_VALUE, so its end wraps negative in int arithmetic.
+        ByteBuffer name = model(new String[] { TfliteFile.ENTRY }, new int[] { 1 }, new String[] { DESCRIPTION }, false);
+        name.putInt(lengthBefore(name, TfliteFile.ENTRY), 0x7ffffff0);
+        assertNull(TfliteFile.metadata(name, TfliteFile.ENTRY));
+        ByteBuffer text = model(new String[] { TfliteFile.ENTRY }, new int[] { 1 }, new String[] { DESCRIPTION }, false);
+        text.putInt(lengthBefore(text, DESCRIPTION), 0x7ffffff0);
+        assertNull(TfliteFile.metadata(text, TfliteFile.ENTRY));
+    }
 }

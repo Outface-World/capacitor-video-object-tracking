@@ -92,7 +92,8 @@ final class TfliteFile {
     }
 
     private static String utf8(ByteBuffer model, int from, int length) {
-        if (length < 0 || from < 0 || from + length > model.limit()) throw new IndexOutOfBoundsException();
+        // In long: a length near Integer.MAX_VALUE would wrap the sum negative and pass.
+        if (length < 0 || from < 0 || (long) from + length > model.limit()) throw new IndexOutOfBoundsException();
         byte[] bytes = new byte[length];
         ByteBuffer slice = model.duplicate();
         slice.position(from);
