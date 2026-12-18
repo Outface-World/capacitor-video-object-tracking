@@ -251,7 +251,9 @@ its output.
   boxes are compared. Boxes of one label that overlap above 0.45 intersection over union, and of
   any labels above 0.7, are one object: the most confident is kept. The sort is stable, so equal
   confidences keep the output's order on both platforms. Boxes are mapped back through the fit to
-  fractions of the frame as displayed, clipped to it, and rounded to a 100,000th as track rows are.
+  fractions of the frame as displayed and clipped to it. Each edge is rounded to a 100,000th, as
+  track rows are, and the width and height are taken between the rounded edges, so a box that
+  reaches the frame's edge ends at 1 and `track()` takes it.
 - **`DetectRequest`** checks a `detect()` call's options in the order `src/definitions.ts` lists
   the reasons, before any frame is read.
 
