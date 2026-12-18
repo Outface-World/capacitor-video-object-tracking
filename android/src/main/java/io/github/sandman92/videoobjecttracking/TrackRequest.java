@@ -16,13 +16,10 @@ final class TrackRequest {
     static final double END_SLACK_MS = 100;
 
     /** {@code track()} refuses the request. */
-    static final class Refusal extends Exception {
-
-        final String code;
+    static final class Refusal extends io.github.sandman92.videoobjecttracking.Refusal {
 
         Refusal(String code, String message) {
-            super(message);
-            this.code = code;
+            super(code, message);
         }
     }
 
@@ -43,6 +40,8 @@ final class TrackRequest {
     final boolean stream;
     /** Null for the default. */
     final String notificationTitle;
+    /** The detection's label, for a track started from one; else null. */
+    final String label;
 
     private TrackRequest(
         String video,
@@ -52,7 +51,8 @@ final class TrackRequest {
         boolean isBox,
         float[] coords,
         boolean stream,
-        String notificationTitle
+        String notificationTitle,
+        String label
     ) {
         this.video = video;
         this.startTimeUs = startTimeUs;
@@ -62,6 +62,7 @@ final class TrackRequest {
         this.coords = coords;
         this.stream = stream;
         this.notificationTitle = notificationTitle;
+        this.label = label;
     }
 
     private static Refusal invalid(String message) {
@@ -85,34 +86,42 @@ final class TrackRequest {
         return value >= 0 && value <= 1;
     }
 
+    /** The value at {@code key}, or null if it is absent or null. */
+    private static Object present(JSONObject from, String key) {
+        Object value = from.opt(key);
+        return value == JSONObject.NULL ? null : value;
+    }
+
+    /** {@code [x, y, width, height]} of the box at {@code value}, named {@code name} in a refusal. */
+    private static float[] box(Object value, String name) throws Refusal {
+        if (!(value instanceof JSONObject)) throw invalid(name + " is not an object");
+        JSONObject b = (JSONObject) value;
+        return new float[] {
+            (float) (double) number(b, "x", true, name + ".x"),
+            (float) (double) number(b, "y", true, name + ".y"),
+            (float) (double) number(b, "width", true, name + ".width"),
+            (float) (double) number(b, "height", true, name + ".height")
+        };
+    }
+
     static TrackRequest parse(JSONObject options, Duration duration) throws Refusal {
         Object videoValue = options.opt("video");
         if (!(videoValue instanceof String) || ((String) videoValue).isEmpty()) throw invalid("video is required");
         String video = (String) videoValue;
         double startTimeMs = number(options, "startTimeMs", true, "startTimeMs");
-        Object rangeValue = options.opt("range");
+        Object rangeValue = present(options, "range");
         Double rangeStart = null;
         Double rangeEnd = null;
-        if (rangeValue != null && rangeValue != JSONObject.NULL) {
+        if (rangeValue != null) {
             if (!(rangeValue instanceof JSONObject)) throw invalid("range is not an object");
             rangeStart = number((JSONObject) rangeValue, "startMs", false, "range.startMs");
             rangeEnd = number((JSONObject) rangeValue, "endMs", false, "range.endMs");
         }
-        Object boxValue = options.opt("box");
-        float[] box = null;
-        if (boxValue != null && boxValue != JSONObject.NULL) {
-            if (!(boxValue instanceof JSONObject)) throw invalid("box is not an object");
-            JSONObject b = (JSONObject) boxValue;
-            box = new float[] {
-                (float) (double) number(b, "x", true, "box.x"),
-                (float) (double) number(b, "y", true, "box.y"),
-                (float) (double) number(b, "width", true, "box.width"),
-                (float) (double) number(b, "height", true, "box.height")
-            };
-        }
-        Object pointsValue = options.opt("points");
+        Object boxValue = present(options, "box");
+        float[] box = boxValue == null ? null : box(boxValue, "box");
+        Object pointsValue = present(options, "points");
         float[] points = null;
-        if (pointsValue != null && pointsValue != JSONObject.NULL) {
+        if (pointsValue != null) {
             if (!(pointsValue instanceof JSONArray)) throw invalid("points is not a list");
             JSONArray list = (JSONArray) pointsValue;
             points = new float[2 * list.length()];
@@ -122,6 +131,19 @@ final class TrackRequest {
                 points[2 * i] = (float) (double) number((JSONObject) point, "x", true, "points[" + i + "].x");
                 points[2 * i + 1] = (float) (double) number((JSONObject) point, "y", true, "points[" + i + "].y");
             }
+        }
+        Object subjectValue = present(options, "subject");
+        float[] detected = null;
+        String label = null;
+        if (subjectValue != null) {
+            if (!(subjectValue instanceof JSONObject)) throw invalid("subject is not a detection");
+            JSONObject subject = (JSONObject) subjectValue;
+            Object detectedBox = present(subject, "box");
+            if (detectedBox == null) throw invalid("subject.box is required");
+            detected = box(detectedBox, "subject.box");
+            Object labelValue = present(subject, "label");
+            if (!(labelValue instanceof String)) throw invalid("subject.label is required");
+            label = (String) labelValue;
         }
 
         int scheme = video.indexOf("://");
@@ -133,8 +155,10 @@ final class TrackRequest {
         }
 
         boolean hasPoints = points != null && points.length > 0;
-        if (box == null && !hasPoints) throw new Refusal("no-subject", "Give a box or one to three points");
-        if (box != null && hasPoints) throw new Refusal("box-and-points", "Give a box or points, not both");
+        int given = (box != null ? 1 : 0) + (hasPoints ? 1 : 0) + (detected != null ? 1 : 0);
+        if (given == 0) throw new Refusal("no-subject", "Give a box, one to three points or a detection");
+        if (given > 1) throw new Refusal("box-and-points", "Give one of a box, points and a detection");
+        if (detected != null) box = detected;
         if (hasPoints && points.length / 2 > MAX_POINTS) {
             throw new Refusal("too-many-points", "At most " + MAX_POINTS + " points");
         }
@@ -180,7 +204,8 @@ final class TrackRequest {
             box != null,
             box != null ? box : points,
             options.optBoolean("stream", false),
-            title instanceof String && !((String) title).isEmpty() ? (String) title : null
+            title instanceof String && !((String) title).isEmpty() ? (String) title : null,
+            label
         );
     }
 }

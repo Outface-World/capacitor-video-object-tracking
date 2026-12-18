@@ -15,7 +15,8 @@ import org.json.JSONObject;
 
 /**
  * What the plugin keeps on disk for its jobs, in a folder the system does not clear: a finished
- * job's path, how a job with no path ended, and the video access kept for a job. Plain Java, so
+ * job's path, how a job with no path ended, the video access kept for a job, and the label of
+ * the detection a job tracks. Plain Java, so
  * it runs under JUnit. {@code docs/how-it-works.md} → "Jobs on Android".
  */
 final class JobFiles {
@@ -74,6 +75,10 @@ final class JobFiles {
         return new File(dir, id + ".access");
     }
 
+    private File labelFile(String id) {
+        return new File(dir, id + ".label");
+    }
+
     /** Keep a finished path: whole, or not at all. */
     void keepPath(String id, String json) throws IOException {
         write(path(id), json, "could not keep the path");
@@ -127,6 +132,21 @@ final class JobFiles {
         }
     }
 
+    /** Job {@code id} tracks a detection with this label. */
+    void noteLabel(String id, String label) throws IOException {
+        write(labelFile(id), label, "could not record the label");
+    }
+
+    /** The label of the detection job {@code id} tracks, or null. */
+    String label(String id) {
+        return readOrNull(labelFile(id));
+    }
+
+    void removeLabel(String id) {
+        //noinspection ResultOfMethodCallIgnored
+        labelFile(id).delete();
+    }
+
     /** The plugin keeps the app's access to the content URI {@code uri} for job {@code id}. */
     void noteAccess(String id, String uri) throws IOException {
         write(accessFile(id), uri, "could not record the kept access");
@@ -153,7 +173,8 @@ final class JobFiles {
 
     /**
      * Remove what no job needs: part-written files, a released job's files once it is not in
-     * {@code held}, and the access of a job that has ended or is not in {@code held}. Returns
+     * {@code held}, the label of a job nothing else is kept for, and the access of a job that has
+     * ended or is not in {@code held}. Returns
      * the URIs to give up. The caller holds {@link TrackEvents#ORDER}: no file is being written.
      */
     List<String> prune(Set<String> held) {
@@ -176,8 +197,11 @@ final class JobFiles {
             End end = ended(id);
             if (!held.contains(id) && end != null && End.RELEASED.equals(end.state)) {
                 removePath(id);
+                removeLabel(id);
                 //noinspection ResultOfMethodCallIgnored
                 endFile(id).delete();
+            } else if (!held.contains(id) && end == null && !hasPath(id)) {
+                removeLabel(id);
             }
             if (!held.contains(id) || end != null || hasPath(id)) {
                 String uri = forgetAccess(id);

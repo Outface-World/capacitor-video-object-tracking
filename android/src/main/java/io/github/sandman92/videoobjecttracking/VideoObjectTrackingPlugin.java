@@ -11,10 +11,12 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONException;
+import org.json.JSONObject;
 
 /**
  * The plugin's Android side: start a track, read its job, cancel it, and pass its progress and
- * rows on as events. {@code src/definitions.ts} is the API; {@link TrackJobs} holds the jobs.
+ * rows on as events; load models, detect with them and time them. {@code src/definitions.ts} is
+ * the API; {@link TrackJobs} holds the jobs and {@link Models} the models.
  */
 @CapacitorPlugin(name = "VideoObjectTracking")
 public class VideoObjectTrackingPlugin extends Plugin {
@@ -132,6 +134,114 @@ public class VideoObjectTrackingPlugin extends Plugin {
                 call.resolve();
             } catch (Exception error) {
                 call.reject("The job could not be cancelled: " + error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void loadModel(PluginCall call) {
+        LoadRequest request;
+        try {
+            request = LoadRequest.parse(call.getData());
+        } catch (Refusal refusal) {
+            call.reject(refusal.getMessage(), refusal.code);
+            return;
+        }
+        Context context = getContext();
+        ExecutorService thread = Models.newThread();
+        thread.execute(() -> {
+            try {
+                call.resolve(JSObject.fromJSONObject(Models.load(context, request, thread).json()));
+            } catch (Refusal refusal) {
+                thread.shutdown();
+                call.reject(refusal.getMessage(), refusal.code);
+            } catch (Exception error) {
+                thread.shutdown();
+                call.reject("The model could not be loaded: " + error.getMessage(), "load-failed", error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void unloadModel(PluginCall call) {
+        String id = call.getString("modelId");
+        if (id == null) {
+            call.reject("modelId is required", "invalid-options");
+            return;
+        }
+        Models.Loaded model = Models.remove(id);
+        if (model == null) {
+            call.reject("No model " + id + " is loaded", "unknown-model");
+            return;
+        }
+        // After the calls already made on it.
+        model.thread.execute(() -> {
+            model.runner.close();
+            call.resolve();
+        });
+        model.thread.shutdown();
+    }
+
+    @PluginMethod
+    public void detect(PluginCall call) {
+        Context context = getContext();
+        JSONObject options = call.getData();
+        Object id = options.opt("modelId");
+        Models.Loaded model = id instanceof String ? Models.get((String) id) : null;
+        Runnable work = () -> {
+            DetectRequest request;
+            try {
+                // A call made before the model was unloaded still finds it.
+                request = DetectRequest.parse(
+                    options,
+                    (asked) -> model != null && model.id.equals(asked) ? model.description.labels : Models.labels(asked),
+                    (video) -> VideoFile.durationMs(context, video)
+                );
+            } catch (Refusal refusal) {
+                call.reject(refusal.getMessage(), refusal.code);
+                return;
+            }
+            try {
+                call.resolve(JSObject.fromJSONObject(Models.detect(context, model, request)));
+            } catch (FrameReader.Unreadable unreadable) {
+                call.reject("The device cannot read this file as video: " + unreadable.getMessage(), "unreadable-video");
+            } catch (Exception error) {
+                call.reject("Detection failed: " + error.getMessage(), "failed", error);
+            }
+        };
+        if (model != null) {
+            model.thread.execute(work);
+        } else {
+            work.run();
+        }
+    }
+
+    @PluginMethod
+    public void deviceInfo(PluginCall call) {
+        try {
+            call.resolve(JSObject.fromJSONObject(DeviceInfo.read(getContext())));
+        } catch (JSONException impossible) {
+            call.reject("The device could not be read: " + impossible.getMessage(), "failed");
+        }
+    }
+
+    @PluginMethod
+    public void benchmark(PluginCall call) {
+        String id = call.getString("modelId");
+        if (id == null) {
+            call.reject("modelId is required", "invalid-options");
+            return;
+        }
+        Models.Loaded model = Models.get(id);
+        if (model == null) {
+            call.reject("No model " + id + " is loaded", "unknown-model");
+            return;
+        }
+        model.thread.execute(() -> {
+            try {
+                call.resolve(JSObject.fromJSONObject(Models.benchmark(model)));
+            } catch (Exception error) {
+                call.reject("The model could not be run: " + error.getMessage(), "failed", error);
             }
         });
     }

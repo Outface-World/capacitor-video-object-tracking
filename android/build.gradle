@@ -5,6 +5,8 @@ ext {
     androidxEspressoCoreVersion = project.hasProperty('androidxEspressoCoreVersion') ? rootProject.ext.androidxEspressoCoreVersion : '3.7.0'
     // Follows the app's own workManagerVersion (variables.gradle) when it sets one.
     workManagerVersion = project.hasProperty('workManagerVersion') ? rootProject.ext.workManagerVersion : '2.10.0'
+    // The runtime that runs detection models, with its GPU delegate. README.md → "App size".
+    litertVersion = '1.4.2'
 }
 
 buildscript {
@@ -43,6 +45,12 @@ android {
     sourceSets {
         test.java.srcDirs += 'src/sharedTest/java'
         androidTest.java.srcDirs += 'src/sharedTest/java'
+        // The generated object clips, and the test model where `npm run models:fetch` has put it.
+        androidTest.assets.srcDirs += ['../test-fixtures/object', '../models/android']
+    }
+    // The test model is mapped from the test APK in place, as an app's own model can be.
+    androidResources {
+        noCompress += 'tflite'
     }
     testOptions {
         unitTests.returnDefaultValues = true
@@ -70,6 +78,8 @@ dependencies {
     implementation project(':capacitor-android')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.work:work-runtime:$workManagerVersion"
+    implementation "com.google.ai.edge.litert:litert:$litertVersion"
+    implementation "com.google.ai.edge.litert:litert-gpu:$litertVersion"
     testImplementation "junit:junit:$junitVersion"
     // Android's org.json is a stub under plain JUnit; the real one for the tests.
     testImplementation "org.json:json:20240303"
