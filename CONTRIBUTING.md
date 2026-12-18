@@ -58,6 +58,8 @@ A change to behaviour comes with a test that fails without it.
   next frame, a test holds that worker in the rows sink (`heldUntilTheSystemStops`). `TestVideos`
   is the test app's own `content://` video, which a test can keep from opening, one open at a
   time, and have refuse.
+- A test has the system stop only a run it holds: in the rows sink, at the provider or opening
+  its video. A run the test does not hold can track the clip to the end before the stop lands.
 - A test that has the system stop a run it holds passes on both sides of WorkManager's wait
   for the next start. By default the stop lands before the wait is over. The runner argument
   `stopDelayMs` delays each such stop, and 12000 lands it after. Run both:
