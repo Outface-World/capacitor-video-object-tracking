@@ -1,0 +1,20 @@
+{
+  "yolox": {
+    "url": "https://github.com/Megvii-BaseDetection/YOLOX/archive/6ddff4824372906469a7fae2dc3206c7aa4bbaee.tar.gz",
+    "file": "yolox-6ddff48.tar.gz",
+    "commit": "6ddff4824372906469a7fae2dc3206c7aa4bbaee",
+    "sha256": "103b59b2d679f2ab829e7f7bf348242c400efa925a4adb262cbf3dd375c4ec0c",
+    "licence": "Apache-2.0"
+  },
+  "testModel": {
+    "name": "yolox_nano",
+    "variant": "nano",
+    "inputSize": 416,
+    "checkpoint": {
+      "url": "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_nano.pth",
+      "file": "yolox_nano.pth",
+      "sha256": "cd28f55fbbc1829f99d9ac9b38a16d259a22889739c8728ea877610201feff7b",
+      "licence": "Apache-2.0"
+    }
+  }
+}
