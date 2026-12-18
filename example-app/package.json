@@ -15,7 +15,8 @@
     "@capacitor/filesystem": "^8.0.0",
     "@capacitor/ios": "^8.0.0",
     "@capawesome/capacitor-file-picker": "^8.0.0",
-    "capacitor-video-object-tracking": "file:.."
+    "capacitor-video-object-tracking": "file:..",
+    "fflate": "^0.8.4"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.0.0",

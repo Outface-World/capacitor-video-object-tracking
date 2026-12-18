@@ -34,9 +34,14 @@ app's bundle. Neither model is committed. From the repository's root:
   not trained: it finds bright patches on a dark ground, with the labels `bright` and `dark`, and
   finds the chair of the object clip as several boxes. It needs no download.
 
-Run `npm run sync` again after either. On Android, **Pick a model file** copies the picked
-`.tflite` to the app's cache first, since `loadModel()` takes a file and the picker gives a
-`content://` URI.
+Run `npm run sync` again after either.
+
+**Pick a model file** loads a model from the device. On Android it copies the picked `.tflite`
+to the app's cache first, since `loadModel()` takes a file and the picker gives a `content://`
+URI. On iOS a Core ML model is a folder, which the picker cannot choose: compress the
+`.mlpackage` or `.mlmodelc` into a zip (**Compress** in Files or Finder) and pick the zip. A zip
+is unpacked into the app's cache, in place of the last one, and the first model in it is loaded.
+**Load** and **Pick a model file** are off while a model loads.
 
 ## Run it
 

@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { FilePicker } from '@capawesome/capacitor-file-picker';
 import { VideoObjectTracking } from 'capacitor-video-object-tracking';
+import { unzipSync } from 'fflate';
 
 import clipUrl from '../assets/clip.mp4?url';
 import objectUrl from '../../../test-fixtures/object/object.mp4?url';
@@ -23,6 +24,10 @@ let file;
 let subject;
 /** The loaded model: what `loadModel()` answered, and the model's name. */
 let model;
+/** A model is being picked, copied or loaded: a second load now would leave the first loaded with no id held. */
+let loading = false;
+/** False where the plugin does not run, which keeps its buttons off. */
+let usable = true;
 /** What `detect()` answered for the paused frame. */
 let found;
 /** The track under way or last finished: `{ id, run, started, state, rows }`, rows in time order. */
@@ -62,6 +67,8 @@ function refresh() {
   $('track').disabled = !subject || !file || busy();
   $('detect').disabled = !model || !file || busy();
   $('benchmark').disabled = !model;
+  $('load').disabled = loading || !usable;
+  $('pick-model').disabled = loading || !usable;
   $('cancel').disabled = !busy();
   $('play').textContent = video.paused ? 'Play' : 'Pause';
 }
@@ -80,6 +87,19 @@ function show(src, path) {
   refresh();
 }
 
+/** Writes `bytes` to the file `name` in the cache, making its folders, and returns its URI. */
+async function writeCache(name, bytes) {
+  await Filesystem.writeFile({ path: name, directory: Directory.Cache, data: '', recursive: true });
+  // A multiple of three bytes at a time, so each piece is base64 with no padding inside the file.
+  const piece = 3 * 128 * 1024;
+  for (let at = 0; at < bytes.length; at += piece) {
+    let binary = '';
+    for (const byte of bytes.subarray(at, at + piece)) binary += String.fromCharCode(byte);
+    await Filesystem.appendFile({ path: name, directory: Directory.Cache, data: btoa(binary) });
+  }
+  return (await Filesystem.getUri({ path: name, directory: Directory.Cache })).uri;
+}
+
 /**
  * Copies what `url` serves to a file in the cache, since the plugin reads files and a web asset is
  * not one. A copy of the same size is kept unless `again`.
@@ -87,17 +107,38 @@ function show(src, path) {
 async function cacheFile(url, name, again = false) {
   const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
   const stat = await Filesystem.stat({ path: name, directory: Directory.Cache }).catch(() => undefined);
-  if (again || !stat || stat.size !== bytes.length) {
-    // A multiple of three bytes at a time, so each piece is base64 with no padding inside the file.
-    const piece = 3 * 128 * 1024;
-    for (let at = 0; at < bytes.length; at += piece) {
-      let binary = '';
-      for (const byte of bytes.subarray(at, at + piece)) binary += String.fromCharCode(byte);
-      const write = at === 0 ? Filesystem.writeFile : Filesystem.appendFile;
-      await write({ path: name, directory: Directory.Cache, data: btoa(binary) });
-    }
-  }
+  if (again || !stat || stat.size !== bytes.length) return writeCache(name, bytes);
   return (await Filesystem.getUri({ path: name, directory: Directory.Cache })).uri;
+}
+
+/**
+ * Unpacks the zip `url` serves into the cache, in place of the last one, and returns the URI of
+ * the first `.mlpackage`, `.mlmodelc` or `.tflite` in it, or undefined.
+ */
+async function unpackModel(url) {
+  const entries = unzipSync(new Uint8Array(await (await fetch(url)).arrayBuffer()));
+  await Filesystem.rmdir({ path: 'picked-model', directory: Directory.Cache, recursive: true }).catch(() => {});
+  let found;
+  for (const [name, bytes] of Object.entries(entries)) {
+    // Folders are made with their files; Finder's resource forks and names leaving the folder are skipped.
+    if (name.endsWith('/') || name.startsWith('__MACOSX/') || name.split('/').includes('..')) continue;
+    found ??= /^(.*?\.(?:mlpackage|mlmodelc|tflite))(?:\/|$)/i.exec(name)?.[1];
+    await writeCache(`picked-model/${name}`, bytes);
+  }
+  return found && (await Filesystem.getUri({ path: `picked-model/${found}`, directory: Directory.Cache })).uri;
+}
+
+/** Runs `work` unless a model is already being loaded, with Load and Pick a model file off meanwhile. */
+async function whileLoading(work) {
+  if (loading) return;
+  loading = true;
+  refresh();
+  try {
+    await work();
+  } finally {
+    loading = false;
+    refresh();
+  }
 }
 
 for (const [button, url, name] of [
@@ -164,23 +205,35 @@ async function load(path, name) {
 
 $('load').addEventListener('click', () => {
   const choice = $('model').selectedOptions[0];
-  load(`public/models/${choice.value}.${MODEL_TYPE}`, choice.textContent);
+  whileLoading(() => load(`public/models/${choice.value}.${MODEL_TYPE}`, choice.textContent));
 });
 
-$('pick-model').addEventListener('click', async () => {
-  try {
-    const { files } = await FilePicker.pickFiles({ limit: 1 });
-    const picked = files[0];
-    if (!picked?.path) return;
-    // loadModel() takes a file, and Android's picker gives a content:// URI.
-    const path = picked.path.startsWith('content://')
-      ? await cacheFile(Capacitor.convertFileSrc(picked.path), `picked-${picked.name}`, true)
-      : picked.path;
-    load(path, picked.name);
-  } catch (error) {
-    if (!/cancel/i.test(error.message)) say(`No model was picked: ${error.message}`, true);
-  }
-});
+$('pick-model').addEventListener('click', () =>
+  whileLoading(async () => {
+    try {
+      const { files } = await FilePicker.pickFiles({ limit: 1 });
+      const picked = files[0];
+      if (!picked?.path) return;
+      // loadModel() takes a file or a folder. Android's picker gives a content:// URI, and iOS's
+      // cannot choose a folder, so a Core ML model is picked as a zip.
+      const url = Capacitor.convertFileSrc(picked.path);
+      let path = picked.path;
+      if (/\.zip$/i.test(picked.name)) {
+        say(`Unpacking ${picked.name}…`);
+        path = await unpackModel(url);
+        if (!path) {
+          say(`${picked.name} holds no .mlpackage, .mlmodelc or .tflite.`, true);
+          return;
+        }
+      } else if (picked.path.startsWith('content://')) {
+        path = await cacheFile(url, `picked-${picked.name}`, true);
+      }
+      await load(path, picked.name.replace(/\.zip$/i, ''));
+    } catch (error) {
+      if (!/cancel/i.test(error.message)) say(`No model was picked: ${error.message}`, true);
+    }
+  }),
+);
 
 $('benchmark').addEventListener('click', async () => {
   say('Benchmarking…');
@@ -472,6 +525,7 @@ const { available } = await VideoObjectTracking.isAvailable();
 if (available) {
   $('device').textContent = describe(await VideoObjectTracking.deviceInfo());
 } else {
+  usable = false;
   for (const id of ['pick', 'clip', 'object', 'load', 'pick-model']) $(id).disabled = true;
   say('The plugin runs on Android and iOS only.', true);
 }
