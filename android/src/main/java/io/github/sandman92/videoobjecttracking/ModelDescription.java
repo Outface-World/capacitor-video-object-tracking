@@ -8,10 +8,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * How the plugin reads a model: its output type, labels and input size, from the model's metadata
- * entry with the fields of {@code loadModel()}'s {@code description} option in their place.
- * {@code ModelDescription.swift} reads the same, and both run the cases in
- * {@code test-vectors/models.json}. Plain Java, so it runs under JUnit.
+ * A model's output type, labels and input size: its metadata entry, with the fields of the
+ * {@code description} option in their place. {@code ModelDescription.swift} reads the same, and
+ * both run the cases in {@code test-vectors/models.json}.
  */
 final class ModelDescription {
 

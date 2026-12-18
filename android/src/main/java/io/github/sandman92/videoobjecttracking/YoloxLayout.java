@@ -4,9 +4,8 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Whether a model's tensors fit YOLOX's layout for its description: one float32 image input,
- * channels last or first, and one float32 output of a row per anchor. {@code YoloxLayout.swift}
- * makes the same check, and both run the cases in {@code test-vectors/models.json}.
+ * Whether a model's tensors fit YOLOX's layout for its description. {@code YoloxLayout} in
+ * {@code YoloxDecoder.swift} makes the same check, and both run {@code test-vectors/models.json}.
  * {@code docs/how-it-works.md} → "Models".
  */
 final class YoloxLayout {

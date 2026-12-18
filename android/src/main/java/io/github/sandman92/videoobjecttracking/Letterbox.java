@@ -1,9 +1,8 @@
 package io.github.sandman92.videoobjecttracking;
 
 /**
- * A decoded frame as a model's input: turned upright, scaled to fit the input with its aspect
- * kept, from the input's top left, the rest grey (114), as blue, green and red values of 0 to 255.
- * YOLOX was trained on images fitted so. Plain Java, so it runs under JUnit.
+ * A decoded frame as a model's input: upright, fitted from the input's top left, the rest grey
+ * (114), as blue, green and red values of 0 to 255, as YOLOX was trained. Plain Java, for JUnit.
  * {@code docs/how-it-works.md} → "Detections".
  */
 final class Letterbox {

@@ -5,10 +5,9 @@ import java.util.Locale;
 import org.json.JSONObject;
 
 /**
- * A {@code loadModel()} call's options, checked before any file is opened: the path, as a file on
- * the device or a path inside the app's bundle, and the description's fields.
- * {@code LoadRequest.swift} makes the same checks on iOS, and both run the {@code requests} of
- * {@code test-vectors/models.json}. Plain Java, so it runs under JUnit.
+ * A {@code loadModel()} call's options, checked before any file is opened. {@code LoadRequest}
+ * in {@code ModelDescription.swift} makes the same checks, and both run the {@code requests} of
+ * {@code test-vectors/models.json}.
  */
 final class LoadRequest {
 

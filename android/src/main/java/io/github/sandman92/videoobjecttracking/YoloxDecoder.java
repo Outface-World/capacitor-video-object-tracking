@@ -6,10 +6,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * YOLOX's output as detections in the frame: each row's box from its anchor, its best label, a
- * confidence of objectness × that label's score, then one detection per object.
- * {@code YoloxDecoder.swift} decodes the same, and both run the cases in
- * {@code test-vectors/yolox.json}. {@code docs/how-it-works.md} → "Detections".
+ * YOLOX's output as detections in the frame. {@code YoloxDecoder.swift} decodes the same, and both
+ * run the cases in {@code test-vectors/yolox.json}. {@code docs/how-it-works.md} → "Detections".
  */
 final class YoloxDecoder {
 

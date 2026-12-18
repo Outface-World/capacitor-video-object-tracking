@@ -1,10 +1,9 @@
 import XCTest
 @testable import VideoObjectTrackingCore
 
-/// Models loaded, run and timed with Core ML, on the object clips: on a Mac with `npm run test:ios`
-/// and on a simulator with `npm run test:ios:simulator`. The test model and the stand-in are read
-/// from `models/ios/` once `npm run models:fetch` and `npm run models:check` have put them there;
-/// a test whose model is missing is skipped.
+/// Models loaded, run and timed with Core ML on the object clips, on a Mac and on a simulator. The
+/// test model and the stand-in are read from `models/ios/`, where `npm run models:fetch` and
+/// `npm run models:check` put them; a test whose model is missing is skipped.
 final class ModelRunTests: XCTestCase {
     /// The YOLOX test model's bound on the box's centre, as a fraction of the frame's width.
     static let testModelBound = 0.05

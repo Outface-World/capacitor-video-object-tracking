@@ -150,7 +150,7 @@ public class JobFilesTest {
     public void aLabelIsKeptWhileItsJobIsAndGoesWithIt() throws Exception {
         JobFiles files = files();
         assertNull(files.label(A));
-        // Running and held; done; failed; released and no longer held; dropped with nothing kept.
+        // Running and held; done; failed; released and not held; dropped with nothing kept.
         files.noteLabel(A, "person");
         files.noteLabel(B, "chair");
         files.keepPath(B, "{}");
