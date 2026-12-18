@@ -6,6 +6,7 @@
 2. Android: JDK 21 (`JAVA_HOME`) and the Android SDK (`ANDROID_HOME`).
 3. iOS: macOS with Xcode. Capacitor 8's binaries need Xcode 26; Capacitor 7's build with Xcode 16.
 4. SwiftLint on the `PATH` (`brew install swiftlint`) for `npm run lint`.
+5. For the model tools: Python 3.12 on macOS or Linux. Their first run makes `tools/.venv`.
 
 ## Layout
 
@@ -13,14 +14,16 @@
 |---|---|
 | `src/definitions.ts` | The public API and its doc comments. `npm run docgen` writes the README's API section from them |
 | `src/index.ts`, `src/web.ts` | Plugin registration and the web stub |
-| `android/src/main/` | The Android implementation (Java): the tracker, the `MediaCodec` frame reader, and the WorkManager jobs |
-| `ios/Sources/VideoObjectTrackingCore/` | The iOS tracker, the `AVAssetReader` frame reader and the job queue. No Capacitor import |
+| `android/src/main/` | The Android implementation (Java): the tracker, the `MediaCodec` frame reader, the WorkManager jobs, and the LiteRT models and detection |
+| `ios/Sources/VideoObjectTrackingCore/` | The iOS tracker, the `AVAssetReader` frame reader, the job queue, and the Core ML models and detection. No Capacitor import |
 | `ios/Sources/VideoObjectTrackingPlugin/` | The Capacitor bridge over the core |
 | `ios/CoreTests/` | A Swift package of symlinks that builds the core and its tests without Capacitor |
-| `test-vectors/refusals.json` | The options `track()` refuses and the code for each. All three unit suites read it |
+| `test-vectors/` | Cases every platform runs: `refusals.json` (`track()`), `models.json` (`loadModel()`), `detect-refusals.json` and `yolox.json` (the decoder). All three unit suites read them |
+| `tools/` | `models.py`, which converts YOLOX checkpoints and fetches the test model, and its pinned requirements and tests |
+| `test-fixtures/object/` | The object clips for the model tests, made from one public-domain photograph by `make-clips.mjs` |
 | `example-app/` | A Capacitor app that draws a streamed track over the playing video |
 | `scripts/` | `build-in-app.mjs` and `test-ios-simulator.mjs` |
-| `docs/how-it-works.md` | How the tracker, a run and the jobs work on each platform, and why |
+| `docs/how-it-works.md` | How the tracker, a run, the jobs, the models and detection work on each platform, and why |
 
 Both platforms hold the same tracker, and `docs/how-it-works.md` describes it. A code comment
 holds a constraint in one to three lines; how the tracker works and why goes on that page. A change
@@ -34,11 +37,15 @@ to how a subject is followed, sampled or lost is made on both, with the same tes
 |---|---|
 | `npm run build` | `docgen`, `tsc`, `rollup` |
 | `npm run lint` / `npm run fmt` | ESLint, Prettier (TypeScript and Java) and SwiftLint; `fmt` fixes what it can |
-| `npm test` | Vitest: the web stub, the refusal table and the package's declared versions and permissions |
-| `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, the job files, the order of a job's events, a run's standing and the refusals |
-| `npm run test:ios` | XCTest on the Mac (`swift test`): the same suites in Swift, plus the frame reader on generated video files |
+| `npm test` | Vitest: the web stub, the shared test vectors against the API's reasons, and the package's declared versions and permissions |
+| `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, the job files, the order of a job's events, a run's standing, the refusals, and the model checks, letterbox, decoder and benchmark |
+| `npm run test:ios` | XCTest on the Mac (`swift test`): the same suites in Swift, plus the frame reader on generated video files and the models in `models/ios/` on the object clips |
 | `npm run verify` | Builds each platform: `verify:ios` (`xcodebuild`), `verify:android` (`./gradlew clean build test`), `verify:web` |
-| `npm run test:android:device` | The instrumented tests on a connected device or emulator: generated video files through `MediaCodec`, and jobs through WorkManager |
+| `npm run test:android:device` | The instrumented tests on a connected device or emulator: generated video files through `MediaCodec`, jobs through WorkManager, and the models in `models/android/` on the object clips |
+| `npm run models:check` | Converts a stand-in model with YOLOX's tensors and no checkpoint, compares both files' output with PyTorch's (`tools/test_models.py`), and puts it in `models/` and the example app |
+| `npm run models:fetch` | Downloads, checks and converts the test model into `models/` and the example app |
+| `npm run models:convert -- …` | Converts a YOLOX checkpoint; the README's "Converting a model" has the options |
+| `npm run fixtures:object` | Makes the object clips again from the photograph, with `ffmpeg` |
 | `npm run test:ios:simulator -- <UDID>` | The XCTest suite on a booted iOS simulator |
 | `npm run test:app -- <capacitor>` | Packs the plugin, installs it in a new app made by that Capacitor's CLI and builds the app. `<capacitor>` is `7`, `8` or an exact release; `--platforms android,ios-spm,ios-cocoapods` picks the builds |
 
@@ -77,7 +84,14 @@ A change to behaviour comes with a test that fails without it.
   provider and at the rows sink.
 - A refusal is added to `test-vectors/refusals.json` first, then to `TrackRequest` on each
   platform.
-- No test and no part of the plugin makes a network request.
+- The model tests on a device and `test:ios` read the models in `models/`, which no commit holds:
+  run `npm run models:check` for the stand-in and `npm run models:fetch` for the test model
+  first. A test whose model is missing is skipped and says so. With the test model, the chair of
+  the object clip is found once, its centre within 5 % of the frame's width, in both clips.
+- A change to how a model is checked or its output decoded is added to `test-vectors/` first,
+  then made on both platforms.
+- No test and no part of the plugin makes a network request. Only `tools/models.py fetch`
+  downloads, and it checks each download's SHA-256.
 
 ## The example app
 
@@ -99,6 +113,9 @@ track with a box and then with three points, and write down the time the app sho
 device, the OS version and the build. Measure a release build where the device runs one
 (`npx cap run ios --configuration Release`): a debug build on iOS is many times slower. A row
 nobody has measured says `not measured`.
+
+The detection table is filled from the example app with the test model: **Benchmark**, then
+**Use the object clip**, pause at 1 s, **Detect**, and write down the two times the app shows.
 
 ## The workflows
 

@@ -192,6 +192,69 @@ away from an app in the background, so a track running then is stopped and put b
 and starts again from the beginning when the app returns. A stopped or cancelled track never leaves
 part of a path.
 
+## Models
+
+`Models` holds the loaded models for the life of the process, by id, on both platforms. A model is
+loaded, checked, run and closed on a thread of its own (a serial queue on iOS), so calls on one
+model run one at a time in the order made, and a slow model holds up only its own calls.
+
+- **Loading.** `LoadRequest` checks the options and `ModelDescription.resolve` merges the file's
+  metadata with the `description` option, naming every field still missing. Android reads the
+  metadata from the `.tflite` flatbuffer itself (`TfliteFile`): the model's `metadata` list, entry
+  `detector`, whose buffer is inline or, for files over 2 GB, after the flatbuffer. iOS reads
+  `MLModelDescription`'s user-defined metadata. `YoloxLayout.check` then compares the model's
+  tensors with the description: one float32 image input of the input size, channels last or
+  first, and one float32 output of `[1, N, 5 + C]`. A mismatch names what was expected and found.
+  Nothing is kept until every check passes, and a model that fails is closed.
+- **Android: where it runs.** `Accelerators` opens the model with LiteRT's GPU delegate where
+  `CompatibilityList` offers the GPU, else on the CPU, and runs it once on generated input before
+  `loadModel()` returns. A GPU that refuses the model at either step is closed and the model is
+  opened on the CPU: some GPU drivers accept a graph and fail at the first run. LiteRT reads the
+  `.tflite` in place, so its buffer (the file mapped, or a compressed asset read whole) is kept
+  with the runner.
+- **iOS: where it runs.** A `.mlpackage` is compiled with `MLModel.compileModel` into the caches
+  directory, named by a hash of its path and its `Manifest.json`'s modification time, so a model
+  changed in place is compiled again. A `.mlmodelc` loads as it is. The model is loaded with
+  `computeUnits = .all`. From iOS 17.4 `MLComputePlan` says which devices the plan uses for the
+  model's operations, and that is what `runsOn` reports.
+- **The device.** `DeviceInfo` reads the model and memory from the system. Android names the chip
+  from API 31 (`Build.SOC_MANUFACTURER`, `SOC_MODEL`); the GPU is `available` where LiteRT's
+  `CompatibilityList` offers it, and the NPU is always `not-supported`. iOS lists
+  `MLComputeDevice.allComputeDevices` from iOS 17; before then the Neural Engine is `unknown` and
+  the GPU is `available` where Metal has a device.
+- **`Benchmark`** fills the input once with a fixed spread of values from 0 to 255, runs it 3 times
+  untimed and 10 times timed, and returns the median. It reads no frame and decodes no output.
+
+`test-vectors/models.json` holds the load requests and tensor shapes both platforms check, with the
+answer each gives.
+
+## Detections
+
+`detect()` reads one frame in colour, fits it into the model's input, runs the model and decodes
+its output.
+
+- **The frame.** The last frame shown at or before the time, or the first frame for a time before
+  it, as the tracker takes the start frame. Android's `ColorFrames` decodes with MediaCodec from the
+  sync frame before the time, reading the samples' times up to a second past it, since a frame
+  shown earlier can be stored later. iOS's `ColorFrames` reads with `AVAssetReader` from a second
+  before the time, the decoder scaling to the fitted size in BGRA.
+- **`Letterbox`** turns the frame upright, scales it to fit the input with its aspect kept and
+  places it at the input's top left, the rest grey (114), as blue, green and red from 0 to 255:
+  YOLOX was trained on images prepared so. Android converts YUV with BT.601 limited range and
+  averages up to 4 × 4 samples per input pixel; 10-bit frames are read by their high byte.
+- **`YoloxDecoder`** takes each row's box from its anchor (`(t + grid) × stride` for the centre,
+  `exp(t) × stride` for the size), its most likely label, and a confidence of objectness × that
+  label's score. Rows under the confidence or of labels not asked for are dropped before the
+  boxes are compared. Boxes of one label that overlap above 0.45 intersection over union, and of
+  any labels above 0.7, are one object: the most confident is kept. The sort is stable, so equal
+  confidences keep the output's order on both platforms. Boxes are mapped back through the fit to
+  fractions of the frame as displayed, clipped to it, and rounded to a 100,000th as track rows are.
+- **`DetectRequest`** checks a `detect()` call's options in the order `src/definitions.ts` lists
+  the reasons, before any frame is read.
+
+`test-vectors/yolox.json` holds made-up outputs with the detections each must give, and
+`test-vectors/detect-refusals.json` the refused calls. Both platforms run both.
+
 ## Requests
 
 `TrackRequest` checks a `track()` call's options on each platform, in the order
@@ -204,3 +267,12 @@ part of a path.
 positions over a textured background that moves another way. The unit tests track its frames as
 they are. The device tests and `npm run test:ios` encode them into video files first.
 `ExampleClipTests` tracks the example app's generated clip, whose card moves round a known ellipse.
+
+The model tests use `test-fixtures/object/`: a chair cut out of a public-domain photograph, moving at
+known positions over a generated background, in landscape and stored turned a quarter with a
+rotation flag (`positions.json` has the true box of each frame). With the test model from
+`npm run models:fetch`, the chair is found once in both clips, its centre within 5 % of the frame's
+width (`ModelsOnDeviceTest`, `ModelRunTests`). With no checkpoint, `npm run models:check` makes a
+stand-in with YOLOX's tensors and no training, which finds bright patches: the tests check that
+its detections lie on the cut-out and are the same in both clips, which tests the loading, the
+fit, the turn and the decoding without a trained model.
