@@ -17,8 +17,9 @@ checks each against its SHA-256, converts the checkpoint at 416 × 416, and writ
 `example-app/src/public/models/`. Downloads and the converted files are kept in `models/cache/`,
 so a second run converts nothing.
 
-`check` converts a stand-in with YOLOX's tensors and no checkpoint, and checks both files
-(`tools/test_models.py`).
+`check` converts a stand-in with YOLOX's tensors and no checkpoint, checks both files
+(`tools/test_models.py`), and writes them as `models/android/bright.tflite` and
+`models/ios/bright.mlpackage` for the on-device tests.
 
 The first run makes a virtual environment in `tools/.venv` from `tools/requirements.txt`, whose
 versions are pinned, and runs again inside it. Python 3.12 on macOS or Linux.
@@ -378,7 +379,15 @@ def main():
         fetch(sources)
         return
     if args.command == "check":
-        sys.exit(subprocess.run([sys.executable, "-I", str(TOOLS / "test_models.py")]).returncode)
+        tested = subprocess.run([sys.executable, "-I", str(TOOLS / "test_models.py")])
+        if tested.returncode:
+            sys.exit(tested.returncode)
+        made = CACHE / "stand-in"
+        subprocess.run([sys.executable, "-I", str(TOOLS / "test_models.py"), "--keep", str(made)], check=True)
+        place(made / "bright.tflite", [ROOT / "models" / "android" / "bright.tflite"])
+        place(made / "bright.mlpackage", [ROOT / "models" / "ios" / "bright.mlpackage"])
+        print(f"The stand-in is in {ROOT / 'models'}, for the on-device tests")
+        return
     labels = json.loads(args.labels.read_text()) if args.labels else COCO
     if not isinstance(labels, list) or not labels or not all(isinstance(label, str) for label in labels):
         sys.exit("--labels must hold a JSON list of at least one string")
