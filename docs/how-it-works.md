@@ -137,17 +137,20 @@ process.
 - **A whole path or none.** The path is kept only once both directions are done, so a stopped or
   cancelled track never leaves part of a path to report as finished. A path that is whole when
   the system stops the worker is kept: the job is done, and the run WorkManager starts next
-  finds it so.
-- **Stopped by the system.** WorkManager starts a stopped track again from the beginning, after
-  10 s for each run so far. A track is started at most `MAX_ATTEMPTS` times in all: the stop of
+  finds it so. Where that run has begun before the path is kept, the stopped run drops its
+  path: the new run tracks again, or fails the job where the stopped run was the last allowed.
+- **Stopped by the system.** WorkManager starts a stopped track again from the beginning, once
+  10 s for each run so far have passed since the job's turn came. A run stopped later than that
+  is started again at once. A track is started at most `MAX_ATTEMPTS` times in all: the stop of
   the last one records the job as failed. WorkManager still starts the worker once more, which
   finds the job failed and returns, and the jobs queued behind wait for that.
 - **Between a stop and its record.** WorkManager marks a stopped run enqueued at once. The
   worker learns of the stop at its next frame and records it then: `queued`, or `failed` for
-  the last run. Until then `getJob()` answers `queued`. WorkManager can start the next run
-  while the stopped one is still at a frame, a decoder or a provider being slow. The new run
-  then speaks for the job and the stopped one goes silent. A start that finds the last run
-  allowed still speaking records the job as failed itself.
+  the last run. Until then `getJob()` answers `queued`, or `running` once the next run has
+  started. WorkManager starts the next run as soon as its wait is over, which for a run stopped
+  late is at once, with the stopped one still at a frame. The new run then speaks for the job
+  and the stopped one goes silent. A start that finds the last run allowed still speaking
+  records the job as failed itself.
 - **Long footage.** An ordinary worker gets about ten minutes. A track over more than
   `foregroundAfterSeconds` of footage promotes itself to WorkManager's foreground service first
   (media processing from Android 15, data sync before), with a notification while it runs.
