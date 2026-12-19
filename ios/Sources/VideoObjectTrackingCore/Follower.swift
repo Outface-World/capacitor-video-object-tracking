@@ -32,9 +32,8 @@ final class Follower {
     /// The row for `frame`, or nil for a frame inside a gap or past the side's end.
     func step(_ frame: LumaFrame) -> TrackRow? {
         if ended { return nil }
-        let pyramid = FlowPyramid(frame)
-        if let tracker = tracker { return follow(tracker, frame, pyramid) }
-        return look(frame, pyramid)
+        if let tracker = tracker { return follow(tracker, frame, FlowPyramid(frame)) }
+        return look(frame)
     }
 
     private func follow(_ tracker: SubjectTracker, _ frame: LumaFrame, _ pyramid: FlowPyramid) -> TrackRow {
@@ -66,7 +65,7 @@ final class Follower {
         return row
     }
 
-    private func look(_ frame: LumaFrame, _ pyramid: FlowPyramid) -> TrackRow? {
+    private func look(_ frame: LumaFrame) -> TrackRow? {
         guard finding, let find = find, let label = find.label, abs(frame.timeUs - lostUs) <= find.maxGapUs else {
             ended = true
             return nil
@@ -87,7 +86,7 @@ final class Follower {
             }
         }
         guard let (detection, look) = best else { return nil }
-        let next = SubjectTracker(pyramid, .box(x: detection.x, y: detection.y, width: detection.width, height: detection.height))
+        let next = SubjectTracker(FlowPyramid(frame), .box(x: detection.x, y: detection.y, width: detection.width, height: detection.height))
         if next.nothingToFollow() != nil { return nil }
         tracker = next
         misses = 0

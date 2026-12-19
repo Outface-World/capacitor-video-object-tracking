@@ -42,9 +42,8 @@ final class Follower {
     /** The row for {@code frame}, or null for a frame inside a gap or past the side's end. */
     TrackRow step(LumaFrame frame) throws InterruptedException {
         if (ended) return null;
-        OpticalFlow.Pyramid pyramid = new OpticalFlow.Pyramid(frame);
-        if (tracker != null) return follow(frame, pyramid);
-        return look(frame, pyramid);
+        if (tracker != null) return follow(frame, new OpticalFlow.Pyramid(frame));
+        return look(frame);
     }
 
     private TrackRow follow(LumaFrame frame, OpticalFlow.Pyramid pyramid) throws InterruptedException {
@@ -85,7 +84,7 @@ final class Follower {
         return row;
     }
 
-    private TrackRow look(LumaFrame frame, OpticalFlow.Pyramid pyramid) throws InterruptedException {
+    private TrackRow look(LumaFrame frame) throws InterruptedException {
         if (!finding() || Math.abs(frame.timeUs - lostUs) > find.maxGapUs) {
             ended = true;
             return null;
@@ -112,7 +111,7 @@ final class Follower {
         if (best == null) return null;
         // Pixel centres sit half a pixel in from the edges normalised coordinates count from.
         SubjectTracker next = SubjectTracker.forBox(
-            pyramid,
+            new OpticalFlow.Pyramid(frame),
             best.x * width - 0.5f,
             best.y * height - 0.5f,
             best.width * width,
