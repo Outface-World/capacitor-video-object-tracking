@@ -320,32 +320,49 @@ the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centr
 - **Merging.** Views overlap, so a subject is seen more than once, whole or cut by a view's edge
   (a box within 2 px of it), and the model can name it a chair from one angle and a bench from
   another. The decoder has already settled each pair of boxes in one view, in that view's pixels:
-  one subject past an intersection over union of 0.7, or 0.45 for one label. A pair in one view
-  that it kept apart are two subjects, and nothing joins them. Boxes from two views are compared
-  in a view pointed between them, where they are alike when more of the smaller lies inside the
-  larger than 0.7, or 0.4 where a view's edge cuts one (a piece's box near a view's edge holds
-  background, so it may be the larger), and the smaller is more than a tenth of the larger.
+  one subject past an intersection over union of 0.7, or 0.45 for one label. Every pair from one
+  view that reaches the merge is two subjects, and nothing joins them. Boxes from two views are
+  compared in a view pointed between them, where they are alike when more of the smaller lies
+  inside the larger than 0.7, or 0.4 where a view's edge cuts one (a piece's box near a view's edge
+  holds background, so it may be the larger), and the smaller is more than a tenth of the larger.
   Detections are taken whole ones first, then nearest their view's middle, in two stages. First
-  each joins the group it overlaps best by the decoder's rule in one view, or of its own label
-  from another view: past 0.45, or the same share inside without the size floor, since a view far
-  from its axis turns and stretches a subject. Then two groups join, the best pair first, where no
-  view holds a member of each and a pair from two views overlaps past 0.45 or is alike, whatever
-  the labels. A bag on a person, a rider on a horse or a child before an adult is seen by one view
-  as two, so stays two; a box a tenth of another's size is never the same subject. Each group
+  each joins the group it overlaps best of its own label from another view: past 0.45, or the same
+  share inside with no size floor, since a view far from its axis turns and stretches a subject.
+  Then two groups join, the best pair first, where no view holds a member of each and a pair from
+  two views overlaps past 0.45 or is alike, whatever the labels. A bag on a person, a rider on a
+  horse or a child before an adult is seen by one view as two, so stays two. The tenth is a floor
+  across labels only: a box of another label under a tenth of a box's size is never the same
+  subject, while two boxes of one label join on the share inside whatever their sizes. Each group
   stands as its first, whole and nearest its view's middle, with the label and confidence of its
   most confident. Then the most confident first, and `maxResults` of them. A `labels` filter drops
-  other labels before the merge. Two subjects overlapping by half that no one view returns as two,
-  each seen by a different view or every view that sees both returning one, look like one subject
-  named twice, and are joined.
+  other labels before the merge. Where no view returns two subjects as two, because each is seen by
+  a different view or every view that sees both returns one, the merge cannot tell them from one
+  subject seen twice, and joins them: two overlapping by half, and one inside another where both
+  have one label or the inner is more than a tenth of the outer's size.
+- **The merge's cost.** The merge compares only pairs that can be one subject, and its time grows
+  with those pairs. A box's reach is the largest angle from its centre to its outline. In the view
+  pointed between two boxes θ apart, a box whose centre is θ/2 from the middle and whose reach is
+  r lies from tan(θ/2 − r) to tan(θ/2 + r) along the line through its centre, and within
+  sin r / cos(θ/2 + r) of that line, while θ/2 + r is under 80°. Two such regions whose middles lie
+  √2 times the sum of their half-diagonals apart hold boxes that do not overlap. Otherwise the box
+  round each outline is the box round its four corners, since the rest of the outline lies on the
+  straight edges between them, which a view shows straight: a corner behind the view leaves the
+  pair apart, as the full comparison does, and the corners' boxes bound the overlap, the
+  intersection over union and the share inside from above, so a pair that cannot pass them is left
+  out. The best pair between each two groups is kept in a queue as groups join, the best first and
+  the earliest groups on a tie, so the merge returns what a scan of every two groups after each
+  join returns. `SphereMergeTest` (JUnit) and `SphereMergeTests` (XCTest) compare the two on random
+  subjects and boxes.
 - **Refusals.** A video whose frame as displayed is not twice as wide as high, within 1 %, is
   refused as `not-equirectangular` before a frame is decoded. Nothing checks that it is stitched.
 
 `test-vectors/sphere.json` holds directions, frame positions, boxes as regions and views, which both
 platforms check. `SphereTrackTest`, `SphereTest` and `SphereDetectTest` (JUnit, generated frames and
 a stand-in model), and `SphereTests` and `SphereDetectTests` (XCTest, the clips, a generated path
-near the point overhead in `SphereScene.swift`, and the same stand-in model) hold the rest. The merge's
-cases are named by case in both, M1 to M17, and a sweep runs M1, M2, M7, M9 and M12 at every 5° of
-the sphere.
+near the point overhead in `SphereScene.swift`, and the same stand-in model) hold the rest. Each merge
+test is named by the case it holds, and a sweep runs one subject seen twice, a piece and its whole
+named differently, a bag inside a person and a rider on a horse with the card's centre at every 5°
+of yaw from 0° to 180° and of pitch from -85° to 85°.
 
 ## Requests
 
