@@ -252,7 +252,7 @@ final class TrackRun {
     /// Every frame from `from` to `to`, unthinned (thinning is counted from the start frame, so it
     /// is done walking back), and whether more than `fits` came (then only what was read so far).
     private func readPiece(_ frames: FrameReader, from: Int64, to: Int64, fits: Int, _ listener: Listener) throws
-    -> ([LumaFrame], Bool) {
+        -> ([LumaFrame], Bool) {
         var piece: [LumaFrame] = []
         var full = false
         try frames.read(fromUs: from, toUs: to, minGapUs: 0) { frame in

@@ -45,7 +45,7 @@ final class ModelTests: XCTestCase {
             do {
                 let given = try ModelDescription.given(item["given"])
                 let description = try ModelDescription.resolve(metadata: ModelDescription.metadata(item["metadata"] as? String),
-                                                               given: given)
+                                                              given: given)
                 XCTAssertNil(expected, "\(name): resolved")
                 let want = try XCTUnwrap(item["expected"] as? [String: Any], name)
                 XCTAssertEqual(description.outputType, want["outputType"] as? String, name)
