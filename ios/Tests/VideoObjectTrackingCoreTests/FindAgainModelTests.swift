@@ -160,4 +160,23 @@ final class FindAgainModelTests: XCTestCase {
             XCTAssertFalse(centreInside(row, second), "never on the armchair: \(row)")
         }
     }
+
+    /// The README's measurements: how long the cover clip takes with find-again on and off, printed.
+    func testHowLongTheCoverClipTakesWithFindAgainOnAndOff() throws {
+        let (video, truth, model) = try setUp("cover")
+        let start = truth.boxes[0]
+        let box: [String: Any] = ["x": start[0], "y": start[1], "width": start[2], "height": start[3]]
+        let plain = try TrackRequest(["video": video.path, "startTimeMs": 0, "box": box], durationMs: { _ in 8000 })
+        for (name, model) in [("off", nil), ("on", model)] as [(String, Models.Loaded?)] {
+            var options: [String: Any] = ["video": video.path, "startTimeMs": 0, "box": box]
+            if let model = model { options["findAgain"] = ["modelId": model.id] }
+            let request = model == nil ? plain : try TrackRequest(options, models: { _ in true }, durationMs: { _ in 8000 })
+            let began = Date()
+            let id = jobs.add(request, model: model)
+            while !["done", "failed"].contains(jobs.job(id)["state"] as? String ?? "") { usleep(5_000) }
+            let rows = ((jobs.job(id)["path"] as? [String: Any])?["rows"] as? [Any])?.count ?? 0
+            print("FindAgainModelTests cover.mp4, find-again \(name): \(Date().timeIntervalSince(began)) s, \(rows) rows")
+            XCTAssertEqual(jobs.job(id)["state"] as? String, "done")
+        }
+    }
 }
