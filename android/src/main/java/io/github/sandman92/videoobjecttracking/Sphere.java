@@ -239,11 +239,16 @@ final class Sphere {
 
     /** Samples a side of a box's area is cut into. */
     static final int AREA_SAMPLES = 24;
+    /** A box at least this wide, as a fraction of the frame, goes all the way round. */
+    static final double WHOLE_WIDTH = 1 - 1e-6;
 
     /**
      * The part of the sphere covered by the box {@code (x, y, width, height)} of the frame, as
      * fractions; {@code x + width} may pass 1, across the right edge onto the left. Its middle is
-     * the mean of its directions, each weighted by the area it stands for.
+     * the box's own middle, yaw and pitch halfway across: the mean of its area lies nearer the
+     * horizon than the subject drawn round. A box as wide as the frame has no middle yaw: its
+     * middle is the mean of its directions, each weighted by the area it stands for, which is the
+     * point overhead or underfoot for a box that reaches the top or the bottom.
      */
     static Region region(double x, double y, double width, double height) {
         int n = AREA_SAMPLES;
@@ -265,8 +270,8 @@ final class Sphere {
             }
         }
         for (int k = 0; k < weight.length; k++) weight[k] /= total;
-        double[] centre = unit(sum);
-        // A band all the way round has no middle: its centre line's middle stands in.
+        double[] centre = width < WHOLE_WIDTH ? null : unit(sum);
+        // A band all the way round with no pole in it has no middle either: its centre line's middle stands in.
         if (centre == null || Math.sqrt(dot(sum, sum)) < 1e-3 * total) centre = atFrame(x + width / 2, y + height / 2);
         double[][] outline = new double[4 * (EDGE_SAMPLES + 1)][];
         int k = 0;
@@ -298,8 +303,8 @@ final class Sphere {
 
     /**
      * The box in {@code view} that stands for {@code region}, {@code [left, top, width, height]}
-     * in pixel centres, held to the view: the box with the same middle and the same spread as
-     * the region's area seen in the view. A box of the frame near a pole covers far more than
+     * in pixel centres, held to the view: the box round the region's middle with the same spread
+     * as the region's area seen in the view. A box of the frame near a pole covers far more than
      * the box round its subject; the box round its outline would be mostly background. Null
      * where the region reaches behind the view's side.
      */
@@ -321,6 +326,9 @@ final class Sphere {
         // A box of side 2a is uniform from -a to a: its spread is a / √3.
         double halfW = Math.sqrt(3 * Math.max(0, mxx - mx * mx));
         double halfH = Math.sqrt(3 * Math.max(0, myy - my * my));
+        if (!view.project(region.centre, at)) return null;
+        mx = at[0];
+        my = at[1];
         double left = Math.max(-0.5, mx - halfW);
         double top = Math.max(-0.5, my - halfH);
         double right = Math.min(view.width - 0.5, mx + halfW);

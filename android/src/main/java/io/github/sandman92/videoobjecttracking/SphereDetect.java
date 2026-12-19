@@ -14,7 +14,11 @@ final class SphereDetect {
 
     /** Each view's angle across the model input's shorter side, degrees. */
     static final double VIEW_DEG = 110;
-    /** Each view's yaw and pitch: six round the horizon, one straight overhead, one straight underfoot. */
+    /**
+     * Each view's yaw and pitch: six round the horizon, and four each at 60° above and below,
+     * which see a subject standing upright there upright, and see the points overhead and
+     * underfoot 30° from their middle.
+     */
     static final double[][] VIEWS = {
         { 0, 0 },
         { 60, 0 },
@@ -22,8 +26,14 @@ final class SphereDetect {
         { 180, 0 },
         { -120, 0 },
         { -60, 0 },
-        { 0, 90 },
-        { 0, -90 }
+        { 0, 60 },
+        { 90, 60 },
+        { 180, 60 },
+        { -90, 60 },
+        { 0, -60 },
+        { 90, -60 },
+        { 180, -60 },
+        { -90, -60 }
     };
     /** A box nearer a view's edge than this, input pixels, is cut by it: another view may hold all of it. */
     static final double EDGE_PX = 2;
@@ -44,6 +54,8 @@ final class SphereDetect {
         final float confidence;
         /** Whether the view it was seen in holds all of it. */
         final boolean whole;
+        /** How far its centre is from the middle of the view it was seen in, degrees. */
+        final double offAxis;
         final double[] centre;
         /** Directions round its box. */
         final double[][] outline;
@@ -51,14 +63,29 @@ final class SphereDetect {
         final double[] box;
         final double fieldOfView;
 
-        Found(String label, float confidence, boolean whole, double[] centre, double[][] outline, double[] box, double fieldOfView) {
+        Found(
+            String label,
+            float confidence,
+            boolean whole,
+            double offAxis,
+            double[] centre,
+            double[][] outline,
+            double[] box,
+            double fieldOfView
+        ) {
             this.label = label;
             this.confidence = confidence;
             this.whole = whole;
+            this.offAxis = offAxis;
             this.centre = centre;
             this.outline = outline;
             this.box = box;
             this.fieldOfView = fieldOfView;
+        }
+
+        /** The same, with {@code confidence}. */
+        Found withConfidence(float confidence) {
+            return new Found(label, confidence, whole, offAxis, centre, outline, box, fieldOfView);
         }
 
         /**
@@ -143,6 +170,7 @@ final class SphereDetect {
             d.label,
             d.confidence,
             whole,
+            Sphere.angle(centre, view.forward),
             centre,
             outline,
             Sphere.frameBox(view, cx, cy, w, h),
@@ -151,22 +179,34 @@ final class SphereDetect {
     }
 
     /**
-     * Each subject once: of the detections that are one subject, the one a view holds whole,
-     * then the most confident. A detection is one subject with any before it in that order. Then the most confident first, at most {@code maxResults}.
+     * Each subject once. Of the detections that are one subject, the one a view holds whole and
+     * nearest its middle, where the view stretches it least, stands for it, with the highest
+     * confidence among them. A detection is one subject with any before it in that order. Then
+     * the most confident first, at most {@code maxResults}.
      */
     static List<Found> merge(List<Found> all, int maxResults) {
         List<Found> order = new ArrayList<>(all);
-        order.sort((a, b) -> a.whole != b.whole ? (a.whole ? -1 : 1) : Float.compare(b.confidence, a.confidence));
-        List<Found> kept = new ArrayList<>();
-        for (int i = 0; i < order.size(); i++) {
-            Found candidate = order.get(i);
-            boolean seen = false;
+        order.sort((a, b) -> a.whole != b.whole ? (a.whole ? -1 : 1) : Double.compare(a.offAxis, b.offAxis));
+        int n = order.size();
+        int[] group = new int[n];
+        float[] best = new float[n];
+        List<Integer> kept = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            group[i] = i;
             // Against the ones dropped too: a piece another view cut off a dropped box is that subject.
-            for (int j = 0; j < i && !seen; j++) seen = same(candidate, order.get(j));
-            if (!seen) kept.add(candidate);
+            for (int j = 0; j < i; j++) {
+                if (same(order.get(i), order.get(j))) {
+                    group[i] = group[j];
+                    break;
+                }
+            }
+            if (group[i] == i) kept.add(i);
+            best[group[i]] = Math.max(best[group[i]], order.get(i).confidence);
         }
-        kept.sort((a, b) -> Float.compare(b.confidence, a.confidence));
-        return kept.size() > maxResults ? new ArrayList<>(kept.subList(0, maxResults)) : kept;
+        List<Found> out = new ArrayList<>(kept.size());
+        for (int i : kept) out.add(order.get(i).withConfidence(best[i]));
+        out.sort((a, b) -> Float.compare(b.confidence, a.confidence));
+        return out.size() > maxResults ? new ArrayList<>(out.subList(0, maxResults)) : out;
     }
 
     /** Whether two detections are one subject: their boxes compared in a view pointed between them. */

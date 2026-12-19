@@ -46,11 +46,13 @@ android {
         test.java.srcDirs += 'src/sharedTest/java'
         androidTest.java.srcDirs += 'src/sharedTest/java'
         // The generated object clips, and the test model where `npm run models:fetch` has put it.
-        androidTest.assets.srcDirs += ['../test-fixtures/object', '../models/android']
+        androidTest.assets.srcDirs += ['../test-fixtures/object', '../test-fixtures/sphere', '../models/android']
     }
-    // The test model is mapped from the test APK in place, as an app's own model can be.
+    // The test model is mapped from the test APK in place, as an app's own model can be. The
+    // fixture folders' scripts and notes stay out of the test APK: each folder has its own.
     androidResources {
         noCompress += 'tflite'
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:<dir>_*:!CVS:!thumbs.db:!picasa.ini:!*~:!*.md:!*.mjs'
     }
     testOptions {
         unitTests.returnDefaultValues = true

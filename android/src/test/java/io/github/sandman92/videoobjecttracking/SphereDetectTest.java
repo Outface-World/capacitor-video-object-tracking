@@ -182,6 +182,7 @@ public class SphereDetectTest {
             "chair",
             0.5f,
             true,
+            0,
             c,
             new double[][] { c },
             new double[] { 0.999999, 0.4, 0.1, 0.2 },
