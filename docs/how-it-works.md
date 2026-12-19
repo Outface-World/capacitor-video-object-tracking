@@ -310,7 +310,7 @@ the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centr
   or the mean of the points still followed. Its `fieldOfView` is the smallest circle round that
   direction that holds the whole box, through its farthest corner, or every point still followed,
   with no margin. The tracker carries the start box at its size, so the subject's own corners can
-  lie a little outside it: on the test clips up to 0.4°.
+  lie a little outside it: up to 0.42° on the unit tests' generated paths, which allow 1°.
 - **Detecting (`SphereDetect`).** The model runs on fourteen square views 110° across: six round
   the horizon every 60°, and four at 60° above and four at 60° below, every 90°. Each is upright,
   so a subject standing upright at 60° above or below is upright and whole in one, and the point
