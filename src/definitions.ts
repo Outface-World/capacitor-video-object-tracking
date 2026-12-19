@@ -70,6 +70,63 @@ export interface VideoObjectTrackingPlugin {
    * @since 0.1.0
    */
   removeAllListeners(): Promise<void>;
+
+  /**
+   * Load a detection model the app supplies: a `.tflite` file on Android, a `.mlpackage` or
+   * `.mlmodelc` folder on iOS.
+   *
+   * Resolves once the model is ready to run, with a new id for `detect()`, `benchmark()` and
+   * `unloadModel()`. Several models can be loaded at once. A loaded model stays loaded until
+   * `unloadModel()` or the end of the app's process. A `.mlpackage` is compiled the first time it
+   * is loaded, which takes longer than later loads.
+   *
+   * A model the plugin cannot load is rejected, and nothing stays loaded. The error's `code` is a
+   * `LoadRefusalReason`.
+   *
+   * @since 0.2.0
+   */
+  loadModel(options: LoadModelOptions): Promise<LoadedModel>;
+
+  /**
+   * Release a loaded model. Calls already made on it finish first. Its id is refused from then
+   * on.
+   *
+   * Rejected with `invalid-options` without an id, and `unknown-model` for an id the plugin does
+   * not hold.
+   *
+   * @since 0.2.0
+   */
+  unloadModel(options: ModelOptions): Promise<void>;
+
+  /**
+   * Find the subjects in one frame of a video file: the last frame shown at or before `timeMs`.
+   *
+   * One frame per call. Calls on one model run one at a time, in the order they were made; a
+   * call does not wait for a track. A request the plugin cannot run is rejected. The error's
+   * `code` is a `DetectRefusalReason`.
+   *
+   * @since 0.2.0
+   */
+  detect(options: DetectOptions): Promise<DetectResult>;
+
+  /**
+   * What the device is and which accelerators it has, for choosing between models.
+   *
+   * @since 0.2.0
+   */
+  deviceInfo(): Promise<DeviceInfo>;
+
+  /**
+   * Time a loaded model on the device: the model alone, on generated input, with no frame read
+   * and no output decoded. Warm-up runs come first and are not counted.
+   *
+   * Rejected with `invalid-options` without an id, `unknown-model` for an id the plugin does not
+   * hold, `interrupted` on iOS when the app went to the background during the runs, and
+   * `failed` when a run fails.
+   *
+   * @since 0.2.0
+   */
+  benchmark(options: ModelOptions): Promise<BenchmarkResult>;
 }
 
 export interface AvailableResult {
@@ -113,7 +170,7 @@ export interface TrackOptions {
   range?: TimeRange;
 
   /**
-   * The subject as a box on the start frame. Give either `box` or `points`.
+   * The subject as a box on the start frame. Give one of `box`, `points` and `subject`.
    *
    * @since 0.1.0
    */
@@ -121,11 +178,21 @@ export interface TrackOptions {
 
   /**
    * The subject as one to three points on the start frame, followed together in one job. Give
-   * either `box` or `points`.
+   * one of `box`, `points` and `subject`.
    *
    * @since 0.1.0
    */
   points?: Point[];
+
+  /**
+   * The subject as a detection from `detect()`, with the `timeMs` that `detect()` returned as
+   * `startTimeMs`. The track starts from the detection's box on that frame and runs as a track
+   * from a drawn box, and `getJob()` reports the detection's label. Give one of `box`, `points`
+   * and `subject`. The model need not stay loaded.
+   *
+   * @since 0.2.0
+   */
+  subject?: Detection;
 
   /**
    * Send the rows in `trackRows` events while the job runs. The finished path holds the same
@@ -277,6 +344,14 @@ export interface TrackJob {
    * @since 0.1.0
    */
   failure?: TrackFailure;
+
+  /**
+   * The label of the detection the track started from, for a track started with `subject`.
+   * Absent for `unknown`.
+   *
+   * @since 0.2.0
+   */
+  label?: string;
 }
 
 export interface TrackPath {
@@ -403,13 +478,14 @@ export interface TrackFailure {
  * The `code` of the error `track()` rejects with, checked in this order on every platform:
  *
  * - `UNAVAILABLE`: the web. Every method but `isAvailable()` rejects with it there.
- * - `invalid-options`: `video` or `startTimeMs` is missing, or a value is not a finite number.
+ * - `invalid-options`: `video` or `startTimeMs` is missing, a value is not a finite number, or
+ *   `subject` has no box or no label.
  * - `network-url`: `video` is a URL other than `file://` or `content://`.
- * - `no-subject`: neither `box` nor `points`, or `points` is empty.
- * - `box-and-points`: both `box` and `points`.
+ * - `no-subject`: none of `box`, `points` and `subject`, or `points` is empty.
+ * - `box-and-points`: more than one of `box`, `points` and `subject`.
  * - `too-many-points`: more than three points.
- * - `position-outside-frame`: the box or a point is not inside the frame (0 to 1), or the box
- *   has no width or height.
+ * - `position-outside-frame`: the box, the subject's box or a point is not inside the frame (0
+ *   to 1), or a box has no width or height.
  * - `empty-range`: the range ends at or before its beginning.
  * - `start-outside-range`: `startTimeMs` is not inside the range.
  * - `range-outside-video`: the range begins before 0 or ends after the video.
@@ -488,4 +564,374 @@ export interface TrackRowsEvent {
    * @since 0.1.0
    */
   reachedMs: number;
+}
+
+export interface LoadModelOptions {
+  /**
+   * The model: an absolute path or a `file://` URL on the device, or a path inside the app's
+   * bundle (the APK's assets on Android, the app bundle on iOS), such as
+   * `public/models/detector.tflite` for a model shipped with the web assets. Android takes a
+   * `.tflite` file; iOS takes a `.mlpackage` or `.mlmodelc` folder. Any other URL is refused as
+   * `network-url`.
+   *
+   * @since 0.2.0
+   */
+  path: string;
+
+  /**
+   * What the model's metadata says, for a model without it. A field given here replaces the
+   * metadata's.
+   *
+   * @since 0.2.0
+   */
+  description?: ModelDescription;
+}
+
+/**
+ * How the plugin reads a model: the layout of its output, the label of each class and the size
+ * of its input. The conversion script writes all three into the model's metadata.
+ */
+export interface ModelDescription {
+  /**
+   * The layout of the model's output. `yolox` is the one the plugin decodes.
+   *
+   * @since 0.2.0
+   */
+  outputType?: string;
+
+  /**
+   * The label of each class, in the order of the model's classes.
+   *
+   * @since 0.2.0
+   */
+  labels?: string[];
+
+  /**
+   * The size of the image the model takes, in pixels.
+   *
+   * @since 0.2.0
+   */
+  inputSize?: Size;
+}
+
+export interface Size {
+  /**
+   * @since 0.2.0
+   */
+  width: number;
+
+  /**
+   * @since 0.2.0
+   */
+  height: number;
+}
+
+/**
+ * - `yolox`: YOLOX's output, one row per anchor of the strides 8, 16 and 32. The README describes
+ *   it.
+ */
+export type OutputType = 'yolox';
+
+/**
+ * - `neural-engine`: Apple's Neural Engine (iOS).
+ * - `gpu`: the GPU.
+ * - `cpu`: the CPU.
+ * - `npu`: a neural processor (Android). The plugin does not run models on one.
+ */
+export type Accelerator = 'neural-engine' | 'gpu' | 'cpu' | 'npu';
+
+export interface LoadedModel {
+  /**
+   * The id for `detect()`, `benchmark()` and `unloadModel()`. Each load gives a new one.
+   *
+   * @since 0.2.0
+   */
+  modelId: string;
+
+  /**
+   * The description the plugin runs the model by: its metadata, with the fields of the
+   * `description` option in place of the metadata's.
+   *
+   * @since 0.2.0
+   */
+  description: LoadedDescription;
+
+  /**
+   * What runs the model. On Android the GPU, or the CPU where the GPU refuses the model. On iOS
+   * the accelerators the system reports for the model (iOS 17.4 and later), otherwise the ones
+   * the plugin allows.
+   *
+   * @since 0.2.0
+   */
+  runsOn: Accelerator[];
+}
+
+export interface LoadedDescription {
+  /**
+   * @since 0.2.0
+   */
+  outputType: OutputType;
+
+  /**
+   * @since 0.2.0
+   */
+  labels: string[];
+
+  /**
+   * @since 0.2.0
+   */
+  inputSize: Size;
+}
+
+/**
+ * The `code` of the error `loadModel()` rejects with, checked in this order on every platform:
+ *
+ * - `UNAVAILABLE`: the web.
+ * - `invalid-options`: `path` is missing, or a field of `description` is not of its type: labels
+ *   a list of strings that is not empty, the input size whole numbers above 0, the output type a
+ *   string.
+ * - `network-url`: `path` is a URL other than `file://`.
+ * - `no-file`: nothing is at the path.
+ * - `not-a-model`: the file is not a model for this platform.
+ * - `missing-description`: the model's metadata and `description` between them lack a field.
+ *   The message names each.
+ * - `unsupported-output-type`: the plugin does not decode the output type.
+ * - `model-mismatch`: the model's input or output does not fit its output type and description.
+ *   The message says what was expected and what was found. A model of whole numbers only (fully
+ *   quantised) is refused so.
+ * - `load-failed`: the platform could not load or run the model, such as a model too large for
+ *   the device. The message passes on the platform's error.
+ */
+export type LoadRefusalReason =
+  | 'UNAVAILABLE'
+  | 'invalid-options'
+  | 'network-url'
+  | 'no-file'
+  | 'not-a-model'
+  | 'missing-description'
+  | 'unsupported-output-type'
+  | 'model-mismatch'
+  | 'load-failed';
+
+export interface ModelOptions {
+  /**
+   * A model id from `loadModel()`.
+   *
+   * @since 0.2.0
+   */
+  modelId: string;
+}
+
+export interface DetectOptions {
+  /**
+   * A model id from `loadModel()`.
+   *
+   * @since 0.2.0
+   */
+  modelId: string;
+
+  /**
+   * The video file on the device, as for `track()`: an absolute path, a `file://` URL or, on
+   * Android, a `content://` URI.
+   *
+   * @since 0.2.0
+   */
+  video: string;
+
+  /**
+   * The time of the frame, in milliseconds of the video's presentation time. The frame used is
+   * the last one shown at or before it.
+   *
+   * @since 0.2.0
+   */
+  timeMs: number;
+
+  /**
+   * Keep only detections with these labels. Each must be one of the model's labels.
+   *
+   * @since 0.2.0
+   */
+  labels?: string[];
+
+  /**
+   * Drop detections whose confidence is under this, 0 to 1.
+   *
+   * @default 0.25
+   * @since 0.2.0
+   */
+  minConfidence?: number;
+
+  /**
+   * Return at most this many detections, the most confident.
+   *
+   * @default 100
+   * @since 0.2.0
+   */
+  maxResults?: number;
+}
+
+export interface DetectResult {
+  /**
+   * The presentation time of the frame used, in milliseconds: the last frame at or before
+   * `timeMs`. Pass it to `track()` as `startTimeMs` with a detection as `subject`.
+   *
+   * @since 0.2.0
+   */
+  timeMs: number;
+
+  /**
+   * The subjects in the frame, the most confident first. Empty when the frame has none.
+   *
+   * @since 0.2.0
+   */
+  detections: Detection[];
+}
+
+export interface Detection {
+  /**
+   * Where the subject is, as fractions of the frame as displayed (after the video's rotation).
+   *
+   * @since 0.2.0
+   */
+  box: Box;
+
+  /**
+   * The model's label for the subject, as the model names it.
+   *
+   * @since 0.2.0
+   */
+  label: string;
+
+  /**
+   * The model's confidence in the detection, 0 to 1.
+   *
+   * @since 0.2.0
+   */
+  confidence: number;
+}
+
+/**
+ * The `code` of the error `detect()` rejects with. The first seven are checked in this order on
+ * every platform, before any frame is read:
+ *
+ * - `UNAVAILABLE`: the web.
+ * - `invalid-options`: `modelId`, `video` or `timeMs` is missing, a value is not of its type,
+ *   `labels` is empty, or `maxResults` is not a whole number.
+ * - `network-url`: `video` is a URL other than `file://` or `content://`.
+ * - `unknown-model`: no model of this id is loaded.
+ * - `unknown-label`: a label in `labels` is not one of the model's.
+ * - `confidence-outside-range`: `minConfidence` is not between 0 and 1.
+ * - `max-results-below-one`: `maxResults` is under 1.
+ * - `unreadable-video`: the device cannot read the file as video.
+ * - `time-outside-video`: `timeMs` is before 0 or more than 100 ms after the video's end.
+ * - `interrupted`: iOS stopped the call when the app went to the background. Call again.
+ * - `failed`: anything else. The message says what.
+ */
+export type DetectRefusalReason =
+  | 'UNAVAILABLE'
+  | 'invalid-options'
+  | 'network-url'
+  | 'unknown-model'
+  | 'unknown-label'
+  | 'confidence-outside-range'
+  | 'max-results-below-one'
+  | 'unreadable-video'
+  | 'time-outside-video'
+  | 'interrupted'
+  | 'failed';
+
+export interface DeviceInfo {
+  /**
+   * @since 0.2.0
+   */
+  platform: 'android' | 'ios';
+
+  /**
+   * The device's model: the maker and model on Android (`Google Pixel 8a`), the model
+   * identifier on iOS (`iPhone16,1`).
+   *
+   * @since 0.2.0
+   */
+  model: string;
+
+  /**
+   * The chip's maker and model, on Android 12 and later. Absent where the system does not name
+   * it, and always on iOS.
+   *
+   * @since 0.2.0
+   */
+  chip?: string;
+
+  /**
+   * The device's memory, in bytes.
+   *
+   * @since 0.2.0
+   */
+  memoryBytes: number;
+
+  /**
+   * The version of Android or iOS, such as `16` or `18.2`.
+   *
+   * @since 0.2.0
+   */
+  osVersion: string;
+
+  /**
+   * Each accelerator of the platform and whether the device has it. On iOS the Neural Engine,
+   * the GPU and the CPU; on Android the GPU, the CPU and the NPU.
+   *
+   * @since 0.2.0
+   */
+  accelerators: AcceleratorInfo[];
+}
+
+/**
+ * - `available`: the device has it, and the plugin can run a model on it.
+ * - `not-available`: the device does not have it, or the plugin cannot run a model on it.
+ * - `unknown`: the system does not say: the Neural Engine before iOS 17.
+ * - `not-supported`: the plugin does not run models on it, whether the device has one or not:
+ *   the NPU on Android.
+ */
+export type AcceleratorState = 'available' | 'not-available' | 'unknown' | 'not-supported';
+
+export interface AcceleratorInfo {
+  /**
+   * @since 0.2.0
+   */
+  accelerator: Accelerator;
+
+  /**
+   * @since 0.2.0
+   */
+  state: AcceleratorState;
+}
+
+export interface BenchmarkResult {
+  /**
+   * The median time of one run of the model, in milliseconds.
+   *
+   * @since 0.2.0
+   */
+  medianMs: number;
+
+  /**
+   * How many runs were timed.
+   *
+   * @since 0.2.0
+   */
+  runs: number;
+
+  /**
+   * How many runs warmed the model up first, untimed.
+   *
+   * @since 0.2.0
+   */
+  warmUpRuns: number;
+
+  /**
+   * What ran the model, as `loadModel()` reports it.
+   *
+   * @since 0.2.0
+   */
+  runsOn: Accelerator[];
 }

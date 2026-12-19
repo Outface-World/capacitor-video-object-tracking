@@ -1,16 +1,22 @@
 import Foundation
 
-/// `track()` refuses the request: `code` is one of the API's `TrackRefusalReason`s.
-public struct TrackRefusal: Error, Equatable {
+/// A call is refused: `code` is one of the API's refusal reasons for that call
+/// (`TrackRefusalReason`, `LoadRefusalReason`, `DetectRefusalReason`).
+public struct Refusal: Error, Equatable {
     public let code: String
     public let message: String
 
-    static func invalid(_ message: String) -> TrackRefusal {
-        TrackRefusal(code: "invalid-options", message: message)
+    public init(code: String, message: String) {
+        self.code = code
+        self.message = message
+    }
+
+    static func invalid(_ message: String) -> Refusal {
+        Refusal(code: "invalid-options", message: message)
     }
 }
 
-/// A `track()` call's options, checked. A request the plugin cannot run is a `TrackRefusal`,
+/// A `track()` call's options, checked. A request the plugin cannot run is a `Refusal`,
 /// checked in the order `src/definitions.ts` gives. `TrackRequest.java` makes the same checks on
 /// Android, and both run the cases in `test-vectors/refusals.json`.
 public struct TrackRequest: Equatable {
@@ -27,6 +33,8 @@ public struct TrackRequest: Equatable {
     public let rangeEndUs: Int64
     public let subject: TrackSubject
     public let stream: Bool
+    /// The detection's label, for a track started from one; else nil.
+    public let label: String?
 
     /// The file `video` names: a `file://` URL or a path.
     public static func fileURL(_ video: String) -> URL {
@@ -39,14 +47,14 @@ public struct TrackRequest: Equatable {
     /// A finite number at `key`; nil if the key is absent and `required` is false.
     private static func number(_ from: [String: Any], _ key: String, required: Bool, _ name: String) throws -> Double? {
         guard let value = from[key], !(value is NSNull) else {
-            if required { throw TrackRefusal.invalid("\(name) is required") }
+            if required { throw Refusal.invalid("\(name) is required") }
             return nil
         }
         // A JSON boolean bridges to NSNumber too.
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
-            throw TrackRefusal.invalid("\(name) is not a number")
+            throw Refusal.invalid("\(name) is not a number")
         }
-        guard number.doubleValue.isFinite else { throw TrackRefusal.invalid("\(name) is not a finite number") }
+        guard number.doubleValue.isFinite else { throw Refusal.invalid("\(name) is not a finite number") }
         return number.doubleValue
     }
 
@@ -70,45 +78,64 @@ public struct TrackRequest: Equatable {
         value >= 0 && value <= 1
     }
 
-    /// The box and the points as given, either or both nil.
-    private static func subjects(_ options: [String: Any]) throws -> (box: [Float]?, points: [Float]?) {
+    /// `[x, y, width, height]` of the box `value`, named `name` in a refusal.
+    private static func box(_ value: Any, _ name: String) throws -> [Float] {
+        guard let b = value as? [String: Any] else { throw Refusal.invalid("\(name) is not an object") }
+        return [
+            try required(b, "x", "\(name).x"), try required(b, "y", "\(name).y"),
+            try required(b, "width", "\(name).width"), try required(b, "height", "\(name).height")
+        ]
+    }
+
+    /// The box, the points and the detection as given, any of them nil.
+    private struct Given {
         var box: [Float]?
-        if let value = present(options, "box") {
-            guard let b = value as? [String: Any] else { throw TrackRefusal.invalid("box is not an object") }
-            box = [
-                try required(b, "x", "box.x"), try required(b, "y", "box.y"),
-                try required(b, "width", "box.width"), try required(b, "height", "box.height")
-            ]
-        }
+        var points: [Float]?
+        var detected: [Float]?
+        var label: String?
+    }
+
+    private static func subjects(_ options: [String: Any]) throws -> Given {
+        let box = try present(options, "box").map { try Self.box($0, "box") }
         var points: [Float]?
         if let value = present(options, "points") {
-            guard let list = value as? [Any] else { throw TrackRefusal.invalid("points is not a list") }
+            guard let list = value as? [Any] else { throw Refusal.invalid("points is not a list") }
             var coords: [Float] = []
             for (i, item) in list.enumerated() {
-                guard let point = item as? [String: Any] else { throw TrackRefusal.invalid("points[\(i)] is not an object") }
+                guard let point = item as? [String: Any] else { throw Refusal.invalid("points[\(i)] is not an object") }
                 coords.append(try required(point, "x", "points[\(i)].x"))
                 coords.append(try required(point, "y", "points[\(i)].y"))
             }
             points = coords
         }
-        return (box, points)
+        var detected: [Float]?
+        var label: String?
+        if let value = present(options, "subject") {
+            guard let subject = value as? [String: Any] else { throw Refusal.invalid("subject is not a detection") }
+            guard let detectedBox = present(subject, "box") else { throw Refusal.invalid("subject.box is required") }
+            detected = try Self.box(detectedBox, "subject.box")
+            guard let text = present(subject, "label") as? String else { throw Refusal.invalid("subject.label is required") }
+            label = text
+        }
+        return Given(box: box, points: points, detected: detected, label: label)
     }
 
-    private static func subject(box: [Float]?, points: [Float]?) throws -> TrackSubject {
+    private static func subject(box: [Float]?, points: [Float]?, detected: [Float]?) throws -> TrackSubject {
         let hasPoints = !(points ?? []).isEmpty
-        if box == nil && !hasPoints { throw TrackRefusal(code: "no-subject", message: "Give a box or one to three points") }
-        if box != nil && hasPoints { throw TrackRefusal(code: "box-and-points", message: "Give a box or points, not both") }
-        if let box = box {
+        let given = (box != nil ? 1 : 0) + (hasPoints ? 1 : 0) + (detected != nil ? 1 : 0)
+        if given == 0 { throw Refusal(code: "no-subject", message: "Give a box, one to three points or a detection") }
+        if given > 1 { throw Refusal(code: "box-and-points", message: "Give one of a box, points and a detection") }
+        if let box = box ?? detected {
             if !inside(box[0]) || !inside(box[1]) || !(box[2] > 0) || !(box[3] > 0)
                 || box[0] + box[2] > 1 + 1e-6 || box[1] + box[3] > 1 + 1e-6 {
-                throw TrackRefusal(code: "position-outside-frame", message: "The box is not inside the frame")
+                throw Refusal(code: "position-outside-frame", message: "The box is not inside the frame")
             }
             return .box(x: box[0], y: box[1], width: box[2], height: box[3])
         }
         let coords = points ?? []
-        if coords.count / 2 > maxPoints { throw TrackRefusal(code: "too-many-points", message: "At most \(maxPoints) points") }
+        if coords.count / 2 > maxPoints { throw Refusal(code: "too-many-points", message: "At most \(maxPoints) points") }
         for i in 0..<(coords.count / 2) where !inside(coords[2 * i]) || !inside(coords[2 * i + 1]) {
-            throw TrackRefusal(code: "position-outside-frame", message: "Point \(i + 1) is not inside the frame")
+            throw Refusal(code: "position-outside-frame", message: "Point \(i + 1) is not inside the frame")
         }
         return .points(coords)
     }
@@ -116,12 +143,12 @@ public struct TrackRequest: Equatable {
     /// `durationMs`: the video's duration, milliseconds, or nil if it can't be opened. Asked only
     /// once the video is known not to be a network URL.
     public init(_ options: [String: Any], durationMs: (String) -> Double?) throws {
-        guard let video = options["video"] as? String, !video.isEmpty else { throw TrackRefusal.invalid("video is required") }
+        guard let video = options["video"] as? String, !video.isEmpty else { throw Refusal.invalid("video is required") }
         let startTimeMs = try Self.number(options, "startTimeMs", required: true, "startTimeMs") ?? 0
         var rangeStart: Double?
         var rangeEnd: Double?
         if let value = Self.present(options, "range") {
-            guard let range = value as? [String: Any] else { throw TrackRefusal.invalid("range is not an object") }
+            guard let range = value as? [String: Any] else { throw Refusal.invalid("range is not an object") }
             rangeStart = try Self.number(range, "startMs", required: false, "range.startMs")
             rangeEnd = try Self.number(range, "endMs", required: false, "range.endMs")
         }
@@ -130,20 +157,20 @@ public struct TrackRequest: Equatable {
         if let scheme = video.range(of: "://"), scheme.lowerBound > video.startIndex {
             let name = video[..<scheme.lowerBound].lowercased()
             if name != "file" && name != "content" {
-                throw TrackRefusal(code: "network-url", message: "video is a URL, not a file on the device")
+                throw Refusal(code: "network-url", message: "video is a URL, not a file on the device")
             }
         }
-        subject = try Self.subject(box: given.box, points: given.points)
+        subject = try Self.subject(box: given.box, points: given.points, detected: given.detected)
 
         let duration = durationMs(video)
         let start = rangeStart ?? 0
         let end = rangeEnd ?? duration.map { $0 + Self.endSlackMs } ?? Double.infinity
-        if end <= start { throw TrackRefusal(code: "empty-range", message: "The range ends at or before its beginning") }
+        if end <= start { throw Refusal(code: "empty-range", message: "The range ends at or before its beginning") }
         if startTimeMs < start || startTimeMs > end {
-            throw TrackRefusal(code: "start-outside-range", message: "startTimeMs is not inside the range")
+            throw Refusal(code: "start-outside-range", message: "startTimeMs is not inside the range")
         }
         if start < 0 || duration.map({ start >= $0 || end > $0 + Self.endSlackMs }) ?? false {
-            throw TrackRefusal(code: "range-outside-video", message: "The range is not inside the video")
+            throw Refusal(code: "range-outside-video", message: "The range is not inside the video")
         }
 
         self.video = video
@@ -151,5 +178,6 @@ public struct TrackRequest: Equatable {
         rangeStartUs = Self.microseconds(start)
         rangeEndUs = end.isFinite ? Self.microseconds(min(end, duration ?? end)) : Int64.max
         stream = (options["stream"] as? Bool) ?? false
+        label = given.label
     }
 }

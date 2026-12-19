@@ -55,7 +55,11 @@
     "test:android:device": "cd android && ./gradlew connectedAndroidTest && cd ..",
     "test:ios": "swift test --package-path ios/CoreTests",
     "test:ios:simulator": "node scripts/test-ios-simulator.mjs",
-    "test:app": "node scripts/build-in-app.mjs"
+    "test:app": "node scripts/build-in-app.mjs",
+    "models:fetch": "python3 tools/models.py fetch",
+    "models:convert": "python3 tools/models.py convert",
+    "models:check": "python3 tools/models.py check",
+    "fixtures:object": "node test-fixtures/object/make-clips.mjs"
   },
   "devDependencies": {
     "@capacitor/android": "^8.0.0",

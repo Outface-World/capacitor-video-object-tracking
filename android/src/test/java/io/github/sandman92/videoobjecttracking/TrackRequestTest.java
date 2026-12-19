@@ -92,4 +92,22 @@ public class TrackRequestTest {
         // A file that cannot be opened has no end to cut the range to.
         assertEquals(Long.MAX_VALUE, TrackRequest.parse(options, (video) -> null).rangeEndUs);
     }
+
+    @Test
+    public void aSubjectIsTrackedByItsBoxAndKeepsItsLabel() throws Exception {
+        JSONObject options = new JSONObject(
+            "{\"video\":\"/data/clip.mp4\",\"startTimeMs\":0,\"subject\":{\"label\":\"chair\",\"confidence\":0.8," +
+                "\"box\":{\"x\":0.25,\"y\":0.5,\"width\":0.125,\"height\":0.25}}}"
+        );
+        TrackRequest request = TrackRequest.parse(options, (video) -> 10000.0);
+        assertTrue(request.isBox);
+        assertArrayEquals(new float[] { 0.25f, 0.5f, 0.125f, 0.25f }, request.coords, 0f);
+        assertEquals("chair", request.label);
+        assertNull(
+            TrackRequest.parse(
+                new JSONObject(options.toString()).put("subject", JSONObject.NULL).put("box", options.getJSONObject("subject").get("box")),
+                (video) -> 10000.0
+            ).label
+        );
+    }
 }

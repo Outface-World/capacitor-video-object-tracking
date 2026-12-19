@@ -6,6 +6,7 @@ excluded:
   - ios/Pods
   - ios/CoreTests
   - example-app
+  - tools/.venv
   - "**/.build"
 opt_in_rules:
   - implicitly_unwrapped_optional

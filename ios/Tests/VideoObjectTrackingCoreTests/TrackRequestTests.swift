@@ -26,7 +26,7 @@ final class TrackRequestTests: XCTestCase {
             do {
                 _ = try TrackRequest(options) { _ in duration }
                 XCTAssertNil(expected, "\(name): accepted, expected \(expected ?? "")")
-            } catch let refusal as TrackRefusal {
+            } catch let refusal as Refusal {
                 XCTAssertEqual(refusal.code, expected, "\(name): \(refusal.message)")
                 XCTAssertFalse(refusal.message.isEmpty, name)
             }
@@ -56,5 +56,17 @@ final class TrackRequestTests: XCTestCase {
         let open = try TrackRequest(["video": "/data/clip.mp4", "startTimeMs": 0, "points": [["x": 0.5, "y": 0.5]]]) { _ in nil }
         XCTAssertEqual(open.rangeEndUs, .max, "no end and no duration: to the end of the file")
         XCTAssertFalse(open.stream)
+    }
+
+    func testASubjectIsTrackedByItsBoxAndKeepsItsLabel() throws {
+        let request = try TrackRequest([
+            "video": "/data/clip.mp4", "startTimeMs": 0,
+            "subject": ["label": "chair", "confidence": 0.8, "box": ["x": 0.25, "y": 0.5, "width": 0.125, "height": 0.25]]
+        ]) { _ in 10_000 }
+        XCTAssertEqual(request.subject, .box(x: 0.25, y: 0.5, width: 0.125, height: 0.25))
+        XCTAssertEqual(request.label, "chair")
+        let drawn = try TrackRequest(["video": "/data/clip.mp4", "startTimeMs": 0,
+                                      "box": ["x": 0.25, "y": 0.5, "width": 0.125, "height": 0.25]]) { _ in 10_000 }
+        XCTAssertNil(drawn.label)
     }
 }

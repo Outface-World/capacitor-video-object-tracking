@@ -23,6 +23,29 @@ public protocol FrameReader: AnyObject {
     func read(fromUs: Int64, toUs: Int64, minGapUs: Int64, _ body: (LumaFrame) throws -> Bool) throws
 }
 
+/// How a video's coded frames are turned to be shown: a quarter clockwise (`right`), a half, or a
+/// quarter anticlockwise (`left`), read from its track's preferred transform.
+enum Turn {
+    case none
+    case right
+    case down
+    case left
+
+    init(_ t: CGAffineTransform) {
+        if t.a == 0 && t.b == 1 && t.c == -1 && t.d == 0 {
+            self = .right
+        } else if t.a == 0 && t.b == -1 && t.c == 1 && t.d == 0 {
+            self = .left
+        } else if t.a == -1 && t.d == -1 {
+            self = .down
+        } else {
+            self = .none
+        }
+    }
+
+    var isQuarter: Bool { self == .right || self == .left }
+}
+
 /// A video file's frames through `AVAssetReader`, scaled by the decoder to 360 px on the short
 /// side and turned the way the video is shown.
 public final class VideoFrames: FrameReader {
@@ -30,13 +53,6 @@ public final class VideoFrames: FrameReader {
     /// How much earlier than asked a read starts: a frame already showing when the reader's range
     /// begins comes stamped with the range's start, so it must fall before `fromUs` to be skipped.
     static let trimLeadUs: Int64 = 5_000
-
-    private enum Turn {
-        case none
-        case right
-        case down
-        case left
-    }
 
     private let asset: AVURLAsset
     private let track: AVAssetTrack
@@ -55,16 +71,7 @@ public final class VideoFrames: FrameReader {
         track = video
         let natural = video.naturalSize
         guard natural.width > 0, natural.height > 0 else { throw Unreadable("no frame size") }
-        let t = video.preferredTransform
-        if t.a == 0 && t.b == 1 && t.c == -1 && t.d == 0 {
-            turn = .right
-        } else if t.a == 0 && t.b == -1 && t.c == 1 && t.d == 0 {
-            turn = .left
-        } else if t.a == -1 && t.d == -1 {
-            turn = .down
-        } else {
-            turn = .none
-        }
+        turn = Turn(video.preferredTransform)
         let scale = min(1, CGFloat(Self.shortSide) / min(natural.width, natural.height))
         // Even, for 4:2:0.
         readWidth = max(2, Int((natural.width * scale / 2).rounded()) * 2)

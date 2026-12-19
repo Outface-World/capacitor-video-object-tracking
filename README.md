@@ -4,9 +4,11 @@ Follows a subject through a video file on the device, for Capacitor apps on Andr
 
 The app gives a video file, a time in it, and a box drawn round the subject or one to three points tapped on it. The plugin follows the box or the points forwards and backwards from that frame and returns a path: one row per sampled frame with the position, a confidence and a state. Tracking runs as a background job with progress, and can send its rows as they are tracked so an overlay can be drawn while the job is still running.
 
+The plugin also finds subjects in one frame with an object detection model the app supplies, and a track can start from one of them. `deviceInfo()` and `benchmark()` say what the device has and how fast a model runs on it.
+
 Everything runs on the device. The plugin makes no network request and uploads nothing.
 
-Object detection, interchangeable models and 360° footage are planned and are not in this version.
+360° footage is planned and is not in this version.
 
 ## Install
 
@@ -54,6 +56,20 @@ if (job.state === 'done') save(job.path);
 await VideoObjectTracking.cancel({ jobId });
 ```
 
+Detection, with a model the app ships in its web assets:
+
+```typescript
+const model = await VideoObjectTracking.loadModel({ path: 'public/models/detector.tflite' }); // .mlpackage on iOS
+const { timeMs, detections } = await VideoObjectTracking.detect({
+  modelId: model.modelId,
+  video: '/data/user/0/com.example.app/files/clip.mp4',
+  timeMs: 4200,
+  labels: ['person'],
+});
+// The most confident first. Start a track from one, at the frame detect() used.
+const { jobId } = await VideoObjectTracking.track({ video, startTimeMs: timeMs, subject: detections[0] });
+```
+
 ## How a track runs
 
 - **The video** is a file on the device: an absolute path, a `file://` URL or, on Android, a `content://` URI the app can read. A network URL is refused. iOS takes the container type from the file's extension, so the file needs one (`.mp4`, `.mov`).
@@ -68,6 +84,38 @@ await VideoObjectTracking.cancel({ jobId });
 - **A `content://` video.** Android ends the access a picker gave to a URI with the app's process, unless the app keeps it. Where the URI offers that (the system photo picker, the document picker), the plugin keeps it from `track()` until the job ends, with `takePersistableUriPermission`, and then gives it up. Access the app had kept before `track()` is left alone: an app that needs the access after the job keeps it first. Where a URI's access cannot be kept and ends with the app's process, a job that has not finished is dropped at its next run: it sends `trackProgress` with the state `unknown`, and `getJob()` answers `unknown`.
 - **Streaming.** With `stream: true` the job sends `trackRows` events as it goes. A job that starts again sends its rows again with the next `run` number: drop the rows of earlier runs.
 
+## Models
+
+The app supplies the model: the plugin loads a file and ships none.
+
+- **The output type.** The plugin decodes one layout, YOLOX's: one output of shape `[1, N, 5 + C]`, a row for each anchor of the strides 8, 16 and 32 (`N` is the sum of `(W / s) × (H / s)`), each row the box's centre and size relative to its anchor, the objectness and one score per class, both already between 0 and 1. A model of another layout is refused as `unsupported-output-type` (a pose, segmentation or other output) or as `model-mismatch` (a layout that does not fit its description). The output of Ultralytics YOLOv8 and v11 is not decoded.
+- **The files.** Android takes a `.tflite` file for LiteRT. iOS takes a Core ML `.mlpackage` or `.mlmodelc` folder; a `.mlpackage` is compiled on the device the first time it loads, and `loadModel()` returns after that. A model is a file on the device (an absolute path or a `file://` URL) or a path inside the app's bundle: the web assets are `public/` there on both platforms. Unpacking a downloaded archive is the app's concern. Floating-point models only: a model of whole numbers only (fully quantised) is refused as `model-mismatch`.
+- **The metadata.** The plugin reads one entry, `detector`, a JSON object with `outputType` (`"yolox"`), `labels` (the class names in class order) and `inputSize` (`{ "width": 416, "height": 416 }`). In a `.tflite` file it is a metadata entry of the model; in Core ML it is a user-defined metadata entry. A model without it loads with the `description` option, whose fields replace the metadata's.
+- **What the plugin gives a model.** The frame, turned upright, is scaled to fit the input size with its aspect kept and placed at the top left; the rest is grey (114). One float32 image input, in BGR order, with values from 0 to 255, channels last or first. This is how YOLOX is trained. The boxes are mapped back to the frame as displayed.
+- **Detections.** `detect()` reads the last frame at or before the time and returns any class the labels name: each anchor gives its most likely label, with a confidence of the objectness times that label's score. Overlapping boxes of one label (intersection over union above 0.45) are kept once, the most confident, and so are boxes of different labels over 0.7. By default detections under a confidence of 0.25 are dropped and at most 100 are returned. Calls on one model run one at a time; `detect()` does not wait for a track.
+- **What runs it.** On Android the GPU, through LiteRT's GPU delegate, and the CPU where the GPU refuses the model at load or at its first run. The plugin runs no model on an NPU, and `deviceInfo()` lists it as `not-supported`. On iOS Core ML chooses among the Neural Engine, the GPU and the CPU; from iOS 17.4 `loadModel()` and `benchmark()` report the ones it planned for the model, and before then the ones the plugin allows. A simulator runs models on the CPU. `benchmark()` runs the model alone on generated input, 3 runs to warm up and 10 timed, and returns the median.
+- **Loaded models** stay loaded until `unloadModel()` or the end of the app's process. A model too large for the device is refused as `load-failed`, with the platform's error.
+- **The licence.** A model's weights come with their own licence, and shipping them in an app is the app's concern.
+- **On iOS in the background**, a `detect()` or `benchmark()` the system stops is refused as `interrupted`. Call it again.
+
+### Converting a model
+
+`tools/models.py` converts a YOLOX checkpoint (`.pth`, from the YOLOX repository's training code) into both files, with the metadata written in:
+
+```bash
+npm run models:convert -- --checkpoint my.pth --variant s --labels labels.json --size 640 --out out/ --name my-model
+```
+
+`--variant` is the size the checkpoint was trained as (`nano`, `tiny`, `s`, `m`, `l` or `x`), `--labels` a JSON list of its class names (COCO's 80 by default) and `--size` the input size, a multiple of 32. The first run makes a virtual environment in `tools/.venv` from the pinned `tools/requirements.txt`. It needs Python 3.12 on macOS or Linux. Both files are written on either; `npm run models:check`, which converts a small stand-in and compares each file's output with PyTorch's, runs the Core ML file on macOS only.
+
+### The test model
+
+The tests and the example app use YOLOX-Nano at 416 × 416, trained on COCO's 80 classes. `npm run models:fetch` downloads its checkpoint from the YOLOX project's release `0.1.1rc0` (<https://github.com/Megvii-BaseDetection/YOLOX/releases/tag/0.1.1rc0>) and the YOLOX source at a fixed commit, checks both against the SHA-256 in `tools/sources.json`, and converts it into `models/` and the example app's web assets. The YOLOX repository is published under the Apache License 2.0 and states no separate terms for its weights. No model file is in this repository or the npm package.
+
+### App size
+
+LiteRT and its GPU delegate are dependencies of the plugin on Android, so every app that uses the plugin carries them, also one that only tracks. Their native libraries add, before compression, 7.1 MB for `arm64-v8a` (`libtensorflowlite_jni.so` 4.5 MB, `libtensorflowlite_gpu_jni.so` 2.6 MB), 4.2 MB for `armeabi-v7a`, 9.0 MB for `x86_64` and 9.4 MB for `x86`. An app bundle delivers each device its own ABI only. The GPU delegate's manifest declares the system's OpenCL libraries as optional native libraries. iOS adds nothing: Core ML is part of the system.
+
 ## Android permissions
 
 The plugin's manifest declares these, and Android merges them into the app's:
@@ -78,13 +126,13 @@ The plugin's manifest declares these, and Android merges them into the app's:
 | `android.permission.FOREGROUND_SERVICE_DATA_SYNC` | The foreground service's type on Android 14 |
 | `android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING` | The foreground service's type from Android 15 |
 
-It declares no network permission and no runtime permission. The foreground service's notification is shown only where the app holds the notification permission; the track runs either way. Reading a `content://` URI needs whatever access the app already has to it; "How a track runs" says how long the plugin keeps it.
+It declares no network permission and no runtime permission, and LiteRT declares none. The foreground service's notification is shown only where the app holds the notification permission; the track runs either way. Reading a `content://` URI needs whatever access the app already has to it; "How a track runs" says how long the plugin keeps it.
 
 WorkManager, which runs the jobs, declares permissions in its own manifest: `WAKE_LOCK`, `ACCESS_NETWORK_STATE`, `RECEIVE_BOOT_COMPLETED` and `FOREGROUND_SERVICE`. The plugin sets no network constraint on its work.
 
 ## Example app
 
-`example-app/` is a small Capacitor app that picks a video or uses a generated clip, takes a box or up to three points on a frame, runs a streaming track and draws the result over the video. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run it.
+`example-app/` is a small Capacitor app that picks a video or uses a generated clip, takes a box or up to three points on a frame, runs a streaming track and draws the result over the video. It also shows `deviceInfo()`, loads a model and benchmarks it, draws what `detect()` finds on the paused frame, and tracks the box tapped. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run it.
 
 ## Measurements
 
@@ -94,6 +142,15 @@ How long one track took over 30 s of the example app's generated 1080p clip (192
 |---|---|---|
 | Android emulator: Android 16 (API 36), arm64, on an Apple M6 Mac; debug build | 86.0 s | 62.8 s |
 | iOS simulator: iPhone 18 Pro, iOS 27.0, on the same Mac; release build | 2.1 s | 2.0 s |
+| Android phone | not measured | not measured |
+| iPhone | not measured | not measured |
+
+How long `detect()` took on one frame of a 1080p clip (the example app's object clip, 1920 × 1080, at 1 s, straight after **Benchmark**), and the `benchmark()` median, with the test model. Measured in the example app. The emulator and the simulator ran the model on the CPU.
+
+| Device | `detect()` | `benchmark()` |
+|---|---|---|
+| Android emulator: Android 16 (API 36), arm64, on an Apple M6 Mac; debug build | 134 ms | 14.4 ms |
+| iOS simulator: iPhone 18 Pro, iOS 27.0, on the same Mac; debug build | 212 ms | 14.3 ms |
 | Android phone | not measured | not measured |
 | iPhone | not measured | not measured |
 
@@ -108,6 +165,11 @@ How long one track took over 30 s of the example app's generated 1080p clip (192
 * [`addListener('trackProgress', ...)`](#addlistenertrackprogress-)
 * [`addListener('trackRows', ...)`](#addlistenertrackrows-)
 * [`removeAllListeners()`](#removealllisteners)
+* [`loadModel(...)`](#loadmodel)
+* [`unloadModel(...)`](#unloadmodel)
+* [`detect(...)`](#detect)
+* [`deviceInfo()`](#deviceinfo)
+* [`benchmark(...)`](#benchmark)
 * [Interfaces](#interfaces)
 * [Type Aliases](#type-aliases)
 
@@ -257,6 +319,117 @@ Remove every listener of this plugin.
 --------------------
 
 
+### loadModel(...)
+
+```typescript
+loadModel(options: LoadModelOptions) => Promise<LoadedModel>
+```
+
+Load a detection model the app supplies: a `.tflite` file on Android, a `.mlpackage` or
+`.mlmodelc` folder on iOS.
+
+Resolves once the model is ready to run, with a new id for `detect()`, `benchmark()` and
+`unloadModel()`. Several models can be loaded at once. A loaded model stays loaded until
+`unloadModel()` or the end of the app's process. A `.mlpackage` is compiled the first time it
+is loaded, which takes longer than later loads.
+
+A model the plugin cannot load is rejected, and nothing stays loaded. The error's `code` is a
+`LoadRefusalReason`.
+
+| Param         | Type                                                          |
+| ------------- | ------------------------------------------------------------- |
+| **`options`** | <code><a href="#loadmodeloptions">LoadModelOptions</a></code> |
+
+**Returns:** <code>Promise&lt;<a href="#loadedmodel">LoadedModel</a>&gt;</code>
+
+**Since:** 0.2.0
+
+--------------------
+
+
+### unloadModel(...)
+
+```typescript
+unloadModel(options: ModelOptions) => Promise<void>
+```
+
+Release a loaded model. Calls already made on it finish first. Its id is refused from then
+on.
+
+Rejected with `invalid-options` without an id, and `unknown-model` for an id the plugin does
+not hold.
+
+| Param         | Type                                                  |
+| ------------- | ----------------------------------------------------- |
+| **`options`** | <code><a href="#modeloptions">ModelOptions</a></code> |
+
+**Since:** 0.2.0
+
+--------------------
+
+
+### detect(...)
+
+```typescript
+detect(options: DetectOptions) => Promise<DetectResult>
+```
+
+Find the subjects in one frame of a video file: the last frame shown at or before `timeMs`.
+
+One frame per call. Calls on one model run one at a time, in the order they were made; a
+call does not wait for a track. A request the plugin cannot run is rejected. The error's
+`code` is a `DetectRefusalReason`.
+
+| Param         | Type                                                    |
+| ------------- | ------------------------------------------------------- |
+| **`options`** | <code><a href="#detectoptions">DetectOptions</a></code> |
+
+**Returns:** <code>Promise&lt;<a href="#detectresult">DetectResult</a>&gt;</code>
+
+**Since:** 0.2.0
+
+--------------------
+
+
+### deviceInfo()
+
+```typescript
+deviceInfo() => Promise<DeviceInfo>
+```
+
+What the device is and which accelerators it has, for choosing between models.
+
+**Returns:** <code>Promise&lt;<a href="#deviceinfo">DeviceInfo</a>&gt;</code>
+
+**Since:** 0.2.0
+
+--------------------
+
+
+### benchmark(...)
+
+```typescript
+benchmark(options: ModelOptions) => Promise<BenchmarkResult>
+```
+
+Time a loaded model on the device: the model alone, on generated input, with no frame read
+and no output decoded. Warm-up runs come first and are not counted.
+
+Rejected with `invalid-options` without an id, `unknown-model` for an id the plugin does not
+hold, `interrupted` on iOS when the app went to the background during the runs, and
+`failed` when a run fails.
+
+| Param         | Type                                                  |
+| ------------- | ----------------------------------------------------- |
+| **`options`** | <code><a href="#modeloptions">ModelOptions</a></code> |
+
+**Returns:** <code>Promise&lt;<a href="#benchmarkresult">BenchmarkResult</a>&gt;</code>
+
+**Since:** 0.2.0
+
+--------------------
+
+
 ### Interfaces
 
 
@@ -281,8 +454,9 @@ Remove every listener of this plugin.
 | **`video`**             | <code>string</code>                             | The video file on the device: an absolute path, a `file://` URL or, on Android, a `content://` URI. Any other URL is refused as `network-url`. iOS reads the container type from the file's extension. On Android the plugin keeps the app's access to a `content://` URI until the job ends, where the URI offers that. Where it does not and the access ends with the app's process, a job that has not finished is dropped and reads as `unknown`. |                               | 0.1.0 |
 | **`startTimeMs`**       | <code>number</code>                             | The time of the start frame, the frame the box or points were placed on, in milliseconds of the video's presentation time. The start frame is the last frame shown at or before this time.                                                                                                                                                                                                                                                            |                               | 0.1.0 |
 | **`range`**             | <code><a href="#timerange">TimeRange</a></code> | The part of the video to track. It must hold `startTimeMs`. Without it, the whole video is tracked.                                                                                                                                                                                                                                                                                                                                                   |                               | 0.1.0 |
-| **`box`**               | <code><a href="#box">Box</a></code>             | The subject as a box on the start frame. Give either `box` or `points`.                                                                                                                                                                                                                                                                                                                                                                               |                               | 0.1.0 |
-| **`points`**            | <code>Point[]</code>                            | The subject as one to three points on the start frame, followed together in one job. Give either `box` or `points`.                                                                                                                                                                                                                                                                                                                                   |                               | 0.1.0 |
+| **`box`**               | <code><a href="#box">Box</a></code>             | The subject as a box on the start frame. Give one of `box`, `points` and `subject`.                                                                                                                                                                                                                                                                                                                                                                   |                               | 0.1.0 |
+| **`points`**            | <code>Point[]</code>                            | The subject as one to three points on the start frame, followed together in one job. Give one of `box`, `points` and `subject`.                                                                                                                                                                                                                                                                                                                       |                               | 0.1.0 |
+| **`subject`**           | <code><a href="#detection">Detection</a></code> | The subject as a detection from `detect()`, with the `timeMs` that `detect()` returned as `startTimeMs`. The track starts from the detection's box on that frame and runs as a track from a drawn box, and `getJob()` reports the detection's label. Give one of `box`, `points` and `subject`. The model need not stay loaded.                                                                                                                       |                               | 0.2.0 |
 | **`stream`**            | <code>boolean</code>                            | Send the rows in `trackRows` events while the job runs. The finished path holds the same rows either way.                                                                                                                                                                                                                                                                                                                                             | <code>false</code>            | 0.1.0 |
 | **`notificationTitle`** | <code>string</code>                             | Android only. The title of the notification shown while a track over more than a minute of video runs as a foreground service.                                                                                                                                                                                                                                                                                                                        | <code>"Tracking video"</code> | 0.1.0 |
 
@@ -317,15 +491,25 @@ A point as fractions of the frame as displayed (after the video's rotation), fro
 | **`y`** | <code>number</code> | 0 at the top edge, 1 at the bottom. | 0.1.0 |
 
 
+#### Detection
+
+| Prop             | Type                                | Description                                                                                | Since |
+| ---------------- | ----------------------------------- | ------------------------------------------------------------------------------------------ | ----- |
+| **`box`**        | <code><a href="#box">Box</a></code> | Where the subject is, as fractions of the frame as displayed (after the video's rotation). | 0.2.0 |
+| **`label`**      | <code>string</code>                 | The model's label for the subject, as the model names it.                                  | 0.2.0 |
+| **`confidence`** | <code>number</code>                 | The model's confidence in the detection, 0 to 1.                                           | 0.2.0 |
+
+
 #### TrackJob
 
-| Prop           | Type                                                    | Description                                                                     | Since |
-| -------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------- | ----- |
-| **`jobId`**    | <code>string</code>                                     |                                                                                 | 0.1.0 |
-| **`state`**    | <code><a href="#trackjobstate">TrackJobState</a></code> |                                                                                 | 0.1.0 |
-| **`progress`** | <code>number</code>                                     | How far along the job is, 0 to 1. 1 when `done`.                                | 0.1.0 |
-| **`path`**     | <code><a href="#trackpath">TrackPath</a></code>         | The finished path. Only when `done`: a job is never `done` with part of a path. | 0.1.0 |
-| **`failure`**  | <code><a href="#trackfailure">TrackFailure</a></code>   | Why the job failed. Only when `failed`.                                         | 0.1.0 |
+| Prop           | Type                                                    | Description                                                                                                  | Since |
+| -------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----- |
+| **`jobId`**    | <code>string</code>                                     |                                                                                                              | 0.1.0 |
+| **`state`**    | <code><a href="#trackjobstate">TrackJobState</a></code> |                                                                                                              | 0.1.0 |
+| **`progress`** | <code>number</code>                                     | How far along the job is, 0 to 1. 1 when `done`.                                                             | 0.1.0 |
+| **`path`**     | <code><a href="#trackpath">TrackPath</a></code>         | The finished path. Only when `done`: a job is never `done` with part of a path.                              | 0.1.0 |
+| **`failure`**  | <code><a href="#trackfailure">TrackFailure</a></code>   | Why the job failed. Only when `failed`.                                                                      | 0.1.0 |
+| **`label`**    | <code>string</code>                                     | The label of the detection the track started from, for a track started with `subject`. Absent for `unknown`. | 0.2.0 |
 
 
 #### TrackPath
@@ -400,6 +584,109 @@ A point as fractions of the frame as displayed (after the video's rotation), fro
 | **`reachedMs`** | <code>number</code>                  | The video time the track has reached on this side, in milliseconds: the time of the last row of the batch.                                                                                                                                                               | 0.1.0 |
 
 
+#### LoadedModel
+
+| Prop              | Type                                                            | Description                                                                                                                                                                                               | Since |
+| ----------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`modelId`**     | <code>string</code>                                             | The id for `detect()`, `benchmark()` and `unloadModel()`. Each load gives a new one.                                                                                                                      | 0.2.0 |
+| **`description`** | <code><a href="#loadeddescription">LoadedDescription</a></code> | The description the plugin runs the model by: its metadata, with the fields of the `description` option in place of the metadata's.                                                                       | 0.2.0 |
+| **`runsOn`**      | <code>Accelerator[]</code>                                      | What runs the model. On Android the GPU, or the CPU where the GPU refuses the model. On iOS the accelerators the system reports for the model (iOS 17.4 and later), otherwise the ones the plugin allows. | 0.2.0 |
+
+
+#### LoadedDescription
+
+| Prop             | Type                                              | Since |
+| ---------------- | ------------------------------------------------- | ----- |
+| **`outputType`** | <code><a href="#outputtype">OutputType</a></code> | 0.2.0 |
+| **`labels`**     | <code>string[]</code>                             | 0.2.0 |
+| **`inputSize`**  | <code><a href="#size">Size</a></code>             | 0.2.0 |
+
+
+#### Size
+
+| Prop         | Type                | Since |
+| ------------ | ------------------- | ----- |
+| **`width`**  | <code>number</code> | 0.2.0 |
+| **`height`** | <code>number</code> | 0.2.0 |
+
+
+#### LoadModelOptions
+
+| Prop              | Type                                                          | Description                                                                                                                                                                                                                                                                                                                                                       | Since |
+| ----------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`path`**        | <code>string</code>                                           | The model: an absolute path or a `file://` URL on the device, or a path inside the app's bundle (the APK's assets on Android, the app bundle on iOS), such as `public/models/detector.tflite` for a model shipped with the web assets. Android takes a `.tflite` file; iOS takes a `.mlpackage` or `.mlmodelc` folder. Any other URL is refused as `network-url`. | 0.2.0 |
+| **`description`** | <code><a href="#modeldescription">ModelDescription</a></code> | What the model's metadata says, for a model without it. A field given here replaces the metadata's.                                                                                                                                                                                                                                                               | 0.2.0 |
+
+
+#### ModelDescription
+
+How the plugin reads a model: the layout of its output, the label of each class and the size
+of its input. The conversion script writes all three into the model's metadata.
+
+| Prop             | Type                                  | Description                                                              | Since |
+| ---------------- | ------------------------------------- | ------------------------------------------------------------------------ | ----- |
+| **`outputType`** | <code>string</code>                   | The layout of the model's output. `yolox` is the one the plugin decodes. | 0.2.0 |
+| **`labels`**     | <code>string[]</code>                 | The label of each class, in the order of the model's classes.            | 0.2.0 |
+| **`inputSize`**  | <code><a href="#size">Size</a></code> | The size of the image the model takes, in pixels.                        | 0.2.0 |
+
+
+#### ModelOptions
+
+| Prop          | Type                | Description                    | Since |
+| ------------- | ------------------- | ------------------------------ | ----- |
+| **`modelId`** | <code>string</code> | A model id from `loadModel()`. | 0.2.0 |
+
+
+#### DetectResult
+
+| Prop             | Type                     | Description                                                                                                                                                          | Since |
+| ---------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`timeMs`**     | <code>number</code>      | The presentation time of the frame used, in milliseconds: the last frame at or before `timeMs`. Pass it to `track()` as `startTimeMs` with a detection as `subject`. | 0.2.0 |
+| **`detections`** | <code>Detection[]</code> | The subjects in the frame, the most confident first. Empty when the frame has none.                                                                                  | 0.2.0 |
+
+
+#### DetectOptions
+
+| Prop                | Type                  | Description                                                                                                                    | Default           | Since |
+| ------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------- | ----- |
+| **`modelId`**       | <code>string</code>   | A model id from `loadModel()`.                                                                                                 |                   | 0.2.0 |
+| **`video`**         | <code>string</code>   | The video file on the device, as for `track()`: an absolute path, a `file://` URL or, on Android, a `content://` URI.          |                   | 0.2.0 |
+| **`timeMs`**        | <code>number</code>   | The time of the frame, in milliseconds of the video's presentation time. The frame used is the last one shown at or before it. |                   | 0.2.0 |
+| **`labels`**        | <code>string[]</code> | Keep only detections with these labels. Each must be one of the model's labels.                                                |                   | 0.2.0 |
+| **`minConfidence`** | <code>number</code>   | Drop detections whose confidence is under this, 0 to 1.                                                                        | <code>0.25</code> | 0.2.0 |
+| **`maxResults`**    | <code>number</code>   | Return at most this many detections, the most confident.                                                                       | <code>100</code>  | 0.2.0 |
+
+
+#### DeviceInfo
+
+| Prop               | Type                            | Description                                                                                                                                             | Since |
+| ------------------ | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`platform`**     | <code>'android' \| 'ios'</code> |                                                                                                                                                         | 0.2.0 |
+| **`model`**        | <code>string</code>             | The device's model: the maker and model on Android (`Google Pixel 8a`), the model identifier on iOS (`iPhone16,1`).                                     | 0.2.0 |
+| **`chip`**         | <code>string</code>             | The chip's maker and model, on Android 12 and later. Absent where the system does not name it, and always on iOS.                                       | 0.2.0 |
+| **`memoryBytes`**  | <code>number</code>             | The device's memory, in bytes.                                                                                                                          | 0.2.0 |
+| **`osVersion`**    | <code>string</code>             | The version of Android or iOS, such as `16` or `18.2`.                                                                                                  | 0.2.0 |
+| **`accelerators`** | <code>AcceleratorInfo[]</code>  | Each accelerator of the platform and whether the device has it. On iOS the Neural Engine, the GPU and the CPU; on Android the GPU, the CPU and the NPU. | 0.2.0 |
+
+
+#### AcceleratorInfo
+
+| Prop              | Type                                                          | Since |
+| ----------------- | ------------------------------------------------------------- | ----- |
+| **`accelerator`** | <code><a href="#accelerator">Accelerator</a></code>           | 0.2.0 |
+| **`state`**       | <code><a href="#acceleratorstate">AcceleratorState</a></code> | 0.2.0 |
+
+
+#### BenchmarkResult
+
+| Prop             | Type                       | Description                                               | Since |
+| ---------------- | -------------------------- | --------------------------------------------------------- | ----- |
+| **`medianMs`**   | <code>number</code>        | The median time of one run of the model, in milliseconds. | 0.2.0 |
+| **`runs`**       | <code>number</code>        | How many runs were timed.                                 | 0.2.0 |
+| **`warmUpRuns`** | <code>number</code>        | How many runs warmed the model up first, untimed.         | 0.2.0 |
+| **`runsOn`**     | <code>Accelerator[]</code> | What ran the model, as `loadModel()` reports it.          | 0.2.0 |
+
+
 ### Type Aliases
 
 
@@ -435,5 +722,34 @@ A point as fractions of the frame as displayed (after the video's rotation), fro
 - `failed`: anything else. `message` says what.
 
 <code>'nothing-to-follow' | 'unreadable-video' | 'failed'</code>
+
+
+#### OutputType
+
+- `yolox`: YOLOX's output, one row per anchor of the strides 8, 16 and 32. The README describes
+  it.
+
+<code>'yolox'</code>
+
+
+#### Accelerator
+
+- `neural-engine`: Apple's Neural Engine (iOS).
+- `gpu`: the GPU.
+- `cpu`: the CPU.
+- `npu`: a neural processor (Android). The plugin does not run models on one.
+
+<code>'neural-engine' | 'gpu' | 'cpu' | 'npu'</code>
+
+
+#### AcceleratorState
+
+- `available`: the device has it, and the plugin can run a model on it.
+- `not-available`: the device does not have it, or the plugin cannot run a model on it.
+- `unknown`: the system does not say: the Neural Engine before iOS 17.
+- `not-supported`: the plugin does not run models on it, whether the device has one or not:
+  the NPU on Android.
+
+<code>'available' | 'not-available' | 'unknown' | 'not-supported'</code>
 
 </docgen-api>
