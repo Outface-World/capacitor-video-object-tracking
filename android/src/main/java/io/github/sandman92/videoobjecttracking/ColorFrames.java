@@ -170,24 +170,45 @@ final class ColorFrames {
         );
     }
 
-    /** The colour standard and range the decoder's output names, else the file's, else {@link Letterbox.Matrix#of}'s guess. */
+    /** The colour tags of a format, null where it carries none. */
+    static final class Tags {
+
+        final Integer standard;
+        final Integer range;
+
+        Tags(Integer standard, Integer range) {
+            this.standard = standard;
+            this.range = range;
+        }
+
+        static Tags of(MediaFormat format) {
+            return new Tags(
+                format.containsKey(MediaFormat.KEY_COLOR_STANDARD) ? format.getInteger(MediaFormat.KEY_COLOR_STANDARD) : null,
+                format.containsKey(MediaFormat.KEY_COLOR_RANGE) ? format.getInteger(MediaFormat.KEY_COLOR_RANGE) : null
+            );
+        }
+    }
+
     private static Letterbox.Matrix matrix(MediaFormat output, MediaFormat input, int width, int height) {
+        return matrix(Tags.of(output), Tags.of(input), width, height);
+    }
+
+    /**
+     * The colour standard and range the decoder's output names, else the file's, else {@link
+     * Letterbox.Matrix#of}'s guess. A tag the plugin does not know counts as no tag.
+     */
+    static Letterbox.Matrix matrix(Tags output, Tags input, int width, int height) {
         int standard = 0;
         Boolean full = null;
-        for (MediaFormat format : new MediaFormat[] { output, input }) {
-            if (standard == 0 && format.containsKey(MediaFormat.KEY_COLOR_STANDARD)) {
-                standard = standard(format.getInteger(MediaFormat.KEY_COLOR_STANDARD));
-            }
-            if (full == null && format.containsKey(MediaFormat.KEY_COLOR_RANGE)) {
-                int range = format.getInteger(MediaFormat.KEY_COLOR_RANGE);
-                if (range == MediaFormat.COLOR_RANGE_FULL) full = true;
-                if (range == MediaFormat.COLOR_RANGE_LIMITED) full = false;
-            }
+        for (Tags tags : new Tags[] { output, input }) {
+            if (standard == 0 && tags.standard != null) standard = standard(tags.standard);
+            if (full == null && tags.range != null) full = full(tags.range);
         }
         return Letterbox.Matrix.of(standard, full, width, height);
     }
 
-    private static int standard(int value) {
+    /** The {@link Letterbox.Matrix} standard for a {@code MediaFormat} colour standard, 0 for one it does not know. */
+    static int standard(int value) {
         switch (value) {
             case MediaFormat.COLOR_STANDARD_BT709:
                 return Letterbox.Matrix.BT709;
@@ -199,6 +220,13 @@ final class ColorFrames {
             default:
                 return 0;
         }
+    }
+
+    /** True for full range, false for limited, null for a range it does not know. */
+    static Boolean full(int range) {
+        if (range == MediaFormat.COLOR_RANGE_FULL) return true;
+        if (range == MediaFormat.COLOR_RANGE_LIMITED) return false;
+        return null;
     }
 
     /** {@code rows} rows of {@code bytes} bytes from {@code (left, top)} of a plane, packed. */
