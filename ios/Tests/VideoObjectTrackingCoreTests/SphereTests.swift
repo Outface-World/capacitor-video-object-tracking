@@ -68,8 +68,8 @@ final class SphereTests: XCTestCase {
         }
     }
 
-    func testTheViewsStraightOverheadAndUnderfootAreTurnedAsTheReadmeSays() {
-        // The top view's top edge points to yaw + 180°, the bottom view's to the yaw.
+    func testAViewStraightOverheadOrUnderfootHasItsTopAlongItsYaw() {
+        // Looking straight overhead the top edge points to yaw + 180°; straight underfoot, to the yaw.
         XCTAssertEqual(abs(Sphere.yaw(Sphere.View.look(yaw: 0, pitch: 90, width: 101, height: 101, fov: 90).ray(50, 0))), 180,
                        accuracy: Self.deg)
         XCTAssertEqual(Sphere.yaw(Sphere.View.look(yaw: 0, pitch: -90, width: 101, height: 101, fov: 90).ray(50, 0)), 0,

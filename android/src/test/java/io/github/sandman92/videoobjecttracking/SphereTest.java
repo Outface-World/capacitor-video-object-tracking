@@ -86,8 +86,8 @@ public class SphereTest {
     }
 
     @Test
-    public void theViewsStraightOverheadAndUnderfootAreTurnedAsTheReadmeSays() {
-        // The top view's top edge points to yaw + 180°, the bottom view's to the yaw.
+    public void aViewStraightOverheadOrUnderfootHasItsTopAlongItsYaw() {
+        // Looking straight overhead the top edge points to yaw + 180°; straight underfoot, to the yaw.
         Sphere.View top = Sphere.View.look(0, 90, 101, 101, 90);
         assertEquals(180, Math.abs(Sphere.yaw(top.ray(50, 0))), DEG);
         Sphere.View bottom = Sphere.View.look(0, -90, 101, 101, 90);
