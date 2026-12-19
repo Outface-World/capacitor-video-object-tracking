@@ -211,7 +211,24 @@ export interface TrackOptions {
    * @since 0.1.0
    */
   notificationTitle?: string;
+
+  /**
+   * `'equirectangular'` for a stitched 360° video in the equirectangular projection, whose frame
+   * is twice as wide as it is high. The subject is followed over the whole sphere: across the
+   * left and right edges and over the points straight overhead and underfoot. Each row also
+   * carries `yaw`, `pitch` and `fieldOfView`, and a box may run on past the right edge onto the
+   * left. Without it, the video is flat. Any other value is refused as `invalid-options`.
+   *
+   * @since 0.3.0
+   */
+  projection?: Projection;
 }
+
+/**
+ * The projection of a 360° video: `'equirectangular'`, a stitched frame twice as wide as it is
+ * high, with yaw across it and pitch down it. Nothing checks that the file is stitched.
+ */
+export type Projection = 'equirectangular';
 
 export interface TimeRange {
   /**
@@ -234,6 +251,11 @@ export interface TimeRange {
 
 /**
  * A box as fractions of the frame as displayed (after the video's rotation), from the top left.
+ *
+ * On an equirectangular video (`projection: 'equirectangular'`) a box across the left and right
+ * edges has `0 <= x < 1` and `x + width > 1`: it runs on past the right edge and onto the left by
+ * `x + width - 1`. A box over the point straight overhead or underfoot is the frame's full width,
+ * `x` 0 and `width` 1, and reaches the top or the bottom.
  */
 export interface Box {
   /**
@@ -417,6 +439,35 @@ export interface TrackRow {
    * @since 0.1.0
    */
   points?: TrackedPoint[];
+
+  /**
+   * Equirectangular tracks only, absent on a `lost` row. The direction of the subject's centre
+   * across, in degrees from -180 to 180: 0 at the middle of the frame, positive to the right,
+   * ±180 at the left and right edges. 0 straight overhead and underfoot. For points, the centre
+   * of the points still followed.
+   *
+   * @since 0.3.0
+   */
+  yaw?: number;
+
+  /**
+   * Equirectangular tracks only, absent on a `lost` row. The direction of the subject's centre
+   * up and down, in degrees from -90 to 90: 0 on the horizon, the middle row of the frame,
+   * positive up, 90 straight overhead.
+   *
+   * @since 0.3.0
+   */
+  pitch?: number;
+
+  /**
+   * Equirectangular tracks only, absent on a `lost` row. The angle across a circle round `yaw`
+   * and `pitch` that holds the subject, in degrees: for a box, the circle through the box's
+   * farthest corner and a tenth wider; for points, the smallest circle that holds the points
+   * still followed. A flat view pointed at `yaw` and `pitch` this wide shows the subject.
+   *
+   * @since 0.3.0
+   */
+  fieldOfView?: number;
 }
 
 export interface TrackedPoint {
@@ -478,17 +529,20 @@ export interface TrackFailure {
  * The `code` of the error `track()` rejects with, checked in this order on every platform:
  *
  * - `UNAVAILABLE`: the web. Every method but `isAvailable()` rejects with it there.
- * - `invalid-options`: `video` or `startTimeMs` is missing, a value is not a finite number, or
- *   `subject` has no box or no label.
+ * - `invalid-options`: `video` or `startTimeMs` is missing, a value is not a finite number,
+ *   `subject` has no box or no label, or `projection` is not `'equirectangular'`.
  * - `network-url`: `video` is a URL other than `file://` or `content://`.
  * - `no-subject`: none of `box`, `points` and `subject`, or `points` is empty.
  * - `box-and-points`: more than one of `box`, `points` and `subject`.
  * - `too-many-points`: more than three points.
  * - `position-outside-frame`: the box, the subject's box or a point is not inside the frame (0
- *   to 1), or a box has no width or height.
+ *   to 1), or a box has no width or height. On an equirectangular video a box may run past the
+ *   right edge, but no wider than the frame.
  * - `empty-range`: the range ends at or before its beginning.
  * - `start-outside-range`: `startTimeMs` is not inside the range.
  * - `range-outside-video`: the range begins before 0 or ends after the video.
+ * - `not-equirectangular`: with `projection: 'equirectangular'`, the video's frame as displayed
+ *   is not twice as wide as it is high, to within 1%.
  */
 export type TrackRefusalReason =
   | 'UNAVAILABLE'
@@ -500,7 +554,8 @@ export type TrackRefusalReason =
   | 'position-outside-frame'
   | 'empty-range'
   | 'start-outside-range'
-  | 'range-outside-video';
+  | 'range-outside-video'
+  | 'not-equirectangular';
 
 export interface TrackProgressEvent {
   /**
@@ -768,6 +823,17 @@ export interface DetectOptions {
    * @since 0.2.0
    */
   maxResults?: number;
+
+  /**
+   * `'equirectangular'` for a stitched 360° video in the equirectangular projection. The model
+   * runs on eight flat views that together cover the sphere, and a subject seen in more than one
+   * is returned once. `labels`, `minConfidence` and `maxResults` apply to the whole result. Each
+   * detection also carries `yaw`, `pitch` and `fieldOfView`. Any other value is refused as
+   * `invalid-options`.
+   *
+   * @since 0.3.0
+   */
+  projection?: Projection;
 }
 
 export interface DetectResult {
@@ -808,15 +874,40 @@ export interface Detection {
    * @since 0.2.0
    */
   confidence: number;
+
+  /**
+   * Equirectangular videos only: the direction of the box's centre across, degrees, as
+   * `TrackRow.yaw`.
+   *
+   * @since 0.3.0
+   */
+  yaw?: number;
+
+  /**
+   * Equirectangular videos only: the direction of the box's centre up and down, degrees, as
+   * `TrackRow.pitch`.
+   *
+   * @since 0.3.0
+   */
+  pitch?: number;
+
+  /**
+   * Equirectangular videos only: the angle across a circle round `yaw` and `pitch` that holds
+   * the box, degrees, as `TrackRow.fieldOfView`.
+   *
+   * @since 0.3.0
+   */
+  fieldOfView?: number;
 }
 
 /**
- * The `code` of the error `detect()` rejects with. The first seven are checked in this order on
+ * The `code` of the error `detect()` rejects with. The first ten are checked in this order on
  * every platform, before any frame is read:
  *
  * - `UNAVAILABLE`: the web.
  * - `invalid-options`: `modelId`, `video` or `timeMs` is missing, a value is not of its type,
- *   `labels` is empty, or `maxResults` is not a whole number.
+ *   `labels` is empty, `maxResults` is not a whole number, or `projection` is not
+ *   `'equirectangular'`.
  * - `network-url`: `video` is a URL other than `file://` or `content://`.
  * - `unknown-model`: no model of this id is loaded.
  * - `unknown-label`: a label in `labels` is not one of the model's.
@@ -824,6 +915,8 @@ export interface Detection {
  * - `max-results-below-one`: `maxResults` is under 1.
  * - `unreadable-video`: the device cannot read the file as video.
  * - `time-outside-video`: `timeMs` is before 0 or more than 100 ms after the video's end.
+ * - `not-equirectangular`: with `projection: 'equirectangular'`, the video's frame as displayed
+ *   is not twice as wide as it is high, to within 1%.
  * - `interrupted`: iOS stopped the call when the app went to the background. Call again.
  * - `failed`: anything else. The message says what.
  */
@@ -837,6 +930,7 @@ export type DetectRefusalReason =
   | 'max-results-below-one'
   | 'unreadable-video'
   | 'time-outside-video'
+  | 'not-equirectangular'
   | 'interrupted'
   | 'failed';
 

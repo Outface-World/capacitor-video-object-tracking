@@ -1,0 +1,42 @@
+{
+  "about": "Directions and boxes on the sphere of an equirectangular frame, worked out by hand. Degrees; fractions of the frame from its top left. A view is pointed at its yaw and pitch, upright, `fieldOfView` across its shorter side, and a box in it is given by its centre and size in pixel centres (the view's middle is at ((width - 1) / 2, (height - 1) / 2)). A box's `fieldOfView` is the circle through its farthest corner, a tenth wider. The Android and iOS unit tests both run every case.",
+  "directions": [
+    { "name": "ahead", "yaw": 0, "pitch": 0, "direction": [0, 0, 1] },
+    { "name": "to the right", "yaw": 90, "pitch": 0, "direction": [1, 0, 0] },
+    { "name": "to the left", "yaw": -90, "pitch": 0, "direction": [-1, 0, 0] },
+    { "name": "behind", "yaw": 180, "pitch": 0, "direction": [0, 0, -1] },
+    { "name": "straight overhead, where yaw is 0", "yaw": 0, "pitch": 90, "direction": [0, 1, 0] },
+    { "name": "straight underfoot, where yaw is 0", "yaw": 0, "pitch": -90, "direction": [0, -1, 0] },
+    { "name": "right and up", "yaw": 90, "pitch": 45, "direction": [0.70710678, 0.70710678, 0] }
+  ],
+  "frame": [
+    { "name": "the middle", "x": 0.5, "y": 0.5, "yaw": 0, "pitch": 0 },
+    { "name": "three quarters across, a quarter down", "x": 0.75, "y": 0.25, "yaw": 90, "pitch": 45 },
+    { "name": "the left edge", "x": 0, "y": 0.5, "yaw": -180, "pitch": 0 },
+    { "name": "the bottom", "x": 0.3, "y": 1, "yaw": 0, "pitch": -90 }
+  ],
+  "regions": [
+    { "name": "a box in the middle", "box": { "x": 0.45, "y": 0.45, "width": 0.1, "height": 0.1 }, "yaw": 0, "pitch": 0, "sizeDeg": 40.115 },
+    { "name": "a box across the left and right edges", "box": { "x": 0.95, "y": 0.45, "width": 0.1, "height": 0.1 }, "yaw": 180, "pitch": 0, "sizeDeg": 40.115 },
+    { "name": "a box as wide as the frame along the top", "box": { "x": 0, "y": 0, "width": 1, "height": 0.1 }, "yaw": 0, "pitch": 90, "sizeDeg": 36 },
+    { "name": "a box as wide as the frame along the bottom", "box": { "x": 0, "y": 0.9, "width": 1, "height": 0.1 }, "yaw": 0, "pitch": -90, "sizeDeg": 36 }
+  ],
+  "views": [
+    { "name": "a box in the middle of a view pointed behind, across the edges",
+      "view": { "yaw": 180, "pitch": 0, "width": 360, "height": 360, "fieldOfView": 90 },
+      "box": { "centreX": 179.5, "centreY": 179.5, "width": 60, "height": 60 },
+      "frameBox": { "x": 0.973716, "y": 0.447432, "width": 0.052568, "height": 0.105137 }, "fieldOfView": 29.178 },
+    { "name": "a box in the middle of a view pointed ahead",
+      "view": { "yaw": 0, "pitch": 0, "width": 360, "height": 360, "fieldOfView": 90 },
+      "box": { "centreX": 179.5, "centreY": 179.5, "width": 60, "height": 60 },
+      "frameBox": { "x": 0.473716, "y": 0.447432, "width": 0.052568, "height": 0.105137 }, "fieldOfView": 29.178 },
+    { "name": "a box in the middle of a view pointed straight overhead",
+      "view": { "yaw": 0, "pitch": 90, "width": 360, "height": 360, "fieldOfView": 90 },
+      "box": { "centreX": 179.5, "centreY": 179.5, "width": 60, "height": 60 },
+      "frameBox": { "x": 0, "y": 0, "width": 1, "height": 0.073682 }, "fieldOfView": 29.178 },
+    { "name": "a box in the middle of a view pointed straight underfoot",
+      "view": { "yaw": 0, "pitch": -90, "width": 360, "height": 360, "fieldOfView": 90 },
+      "box": { "centreX": 179.5, "centreY": 179.5, "width": 60, "height": 60 },
+      "frameBox": { "x": 0, "y": 0.926318, "width": 1, "height": 0.073682 }, "fieldOfView": 29.178 }
+  ]
+}
