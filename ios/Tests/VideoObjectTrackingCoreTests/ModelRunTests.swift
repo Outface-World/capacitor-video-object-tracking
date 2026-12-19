@@ -109,7 +109,7 @@ final class ModelRunTests: XCTestCase {
                 let box = try XCTUnwrap(detection["box"] as? [String: Double])
                 let (x, y) = Self.centre(box)
                 XCTAssertTrue(x >= want["x"]! - Self.standInBound && x <= want["x"]! + want["width"]! + Self.standInBound &&
-                              y >= want["y"]! - Self.standInBound && y <= want["y"]! + want["height"]! + Self.standInBound,
+                                y >= want["y"]! - Self.standInBound && y <= want["y"]! + want["height"]! + Self.standInBound,
                               "\(clip) at \(timeMs) ms: \(box) is off the cut-out \(want)")
             }
         }
@@ -185,6 +185,35 @@ final class ModelRunTests: XCTestCase {
                                 "description": ["inputSize": ["width": 320, "height": 320]]]), "model-mismatch")
         XCTAssertEqual(refusal(["path": "models/ios/bright.mlpackage", "description": ["outputType": "ssd"]]),
                        "unsupported-output-type")
+    }
+
+    func testTheTestModelFindsTheChairOnceAllOverTheSphere() throws {
+        _ = try model("yolox_nano.mlpackage", how: "npm run models:fetch")
+        let loaded = try load(["path": "models/ios/yolox_nano.mlpackage"])
+        let root = try Self.root()
+        // At the horizon, across the edges, at 60° above and below, overhead and underfoot.
+        for (clip, frame) in [("edge", 0), ("edge", 45), ("above", 45), ("below", 45), ("overhead", 45), ("underfoot", 45)] {
+            let data = try Data(contentsOf: root.appendingPathComponent("test-fixtures/sphere/\(clip).json"))
+            let truth = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let frames = try XCTUnwrap(truth["frames"] as? [[String: Any]])
+            let video = root.appendingPathComponent("test-fixtures/sphere/\(clip).mp4").path
+            let request = try DetectRequest(["modelId": loaded.id, "video": video, "timeMs": try XCTUnwrap(frames[frame]["timeMs"]),
+                                             "projection": "equirectangular", "labels": ["chair"]],
+                                            labels: { _ in loaded.description.labels }, durationMs: { _ in 3000 },
+                                            shownSize: { VideoFrames.shownSize(TrackRequest.fileURL($0)) })
+            let began = Date()
+            let result = try models.detect(loaded, request)
+            let found = try XCTUnwrap(result["detections"] as? [[String: Any]])
+            print("ModelRunTests \(clip) frame \(frame) in \(Date().timeIntervalSince(began) * 1000) ms: \(found)")
+            XCTAssertEqual(found.count, 1, "\(clip) frame \(frame): \(found)")
+            guard let chair = found.first else { continue }
+            let used = try XCTUnwrap(result["timeMs"] as? Double)
+            let want = frames[Int((used * 30 / 1000).rounded())]
+            let off = Sphere.angle(Sphere.direction(yaw: try XCTUnwrap(want["yaw"] as? Double), pitch: try XCTUnwrap(want["pitch"] as? Double)),
+                                   Sphere.direction(yaw: try XCTUnwrap(chair["yaw"] as? Double), pitch: try XCTUnwrap(chair["pitch"] as? Double)))
+            print("ModelRunTests \(clip) frame \(frame): the chair is \(off)° off")
+            XCTAssertLessThanOrEqual(off, SphereTests.directionBound, "\(clip) frame \(frame)")
+        }
     }
 
     func testTheTestModelFindsTheChairInBothClips() throws {

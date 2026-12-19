@@ -39,6 +39,8 @@ final class SubjectBox {
     /// A place's running measure of how far its point moves otherwise than the background.
     private var movingOff: [Float]
     private var frames = 0
+    /// Set for a box drawn round its subject with background in its corners (a 360° view's box): it follows the subject once one moves.
+    private let aroundSubject: Bool
     private(set) var settled = false
     private var mostlyBackground = false
     private var evidence = 0
@@ -48,7 +50,8 @@ final class SubjectBox {
     var followsSubject: Bool { settled && mostlyBackground }
 
     /// A box from its centre and size, pixels at the tracking size.
-    init(cx: Float, cy: Float, w: Float, h: Float) {
+    init(cx: Float, cy: Float, w: Float, h: Float, aroundSubject: Bool = false) {
+        self.aroundSubject = aroundSubject
         self.cx = cx
         self.cy = cy
         self.w = w
@@ -58,6 +61,14 @@ final class SubjectBox {
         say = Array(repeating: 0, count: n)
         movingOff = Array(repeating: 0, count: n)
         for i in 0..<n { placePoint(i) }
+    }
+
+    /// Its centre and its points carried into another view; its size and what it has learnt stay.
+    func move(_ map: ([Float]) -> [Float]) {
+        let centre = map([cx, cy])
+        cx = centre[0]
+        cy = centre[1]
+        place = map(place)
     }
 
     private func placePoint(_ i: Int) {
@@ -108,7 +119,7 @@ final class SubjectBox {
         if !settled && frames >= Self.decideWithin {
             // Out of time: with too little moving otherwise so far, the box is its subject.
             settled = true
-            mostlyBackground = evidence > 0 && offBackground < offSubject
+            mostlyBackground = evidence > 0 && (aroundSubject || offBackground < offSubject)
         }
 
         let nx = cx + shift.0, ny = cy + shift.1
@@ -189,7 +200,7 @@ final class SubjectBox {
         if !settled {
             offBackground += Self.distance(plain.0 - background.0, plain.1 - background.1)
             offSubject += Self.distance(plain.0 - subject.0, plain.1 - subject.1)
-            mostlyBackground = offBackground < offSubject
+            mostlyBackground = aroundSubject || offBackground < offSubject
             evidence += 1
             if evidence >= Self.decideSteps { settled = true }
         }

@@ -45,7 +45,7 @@ final class ModelTests: XCTestCase {
             do {
                 let given = try ModelDescription.given(item["given"])
                 let description = try ModelDescription.resolve(metadata: ModelDescription.metadata(item["metadata"] as? String),
-                                                              given: given)
+                                                               given: given)
                 XCTAssertNil(expected, "\(name): resolved")
                 let want = try XCTUnwrap(item["expected"] as? [String: Any], name)
                 XCTAssertEqual(description.outputType, want["outputType"] as? String, name)
@@ -113,8 +113,9 @@ final class ModelTests: XCTestCase {
             let expected = item["code"] as? String
             let duration = item["durationMs"] as? Double
             do {
+                let shown = TrackRequestTests.shownSize(item)
                 _ = try DetectRequest(try XCTUnwrap(item["options"] as? [String: Any]), labels: { models[$0] },
-                                      durationMs: { _ in duration })
+                                      durationMs: { _ in duration }, shownSize: { _ in shown })
                 XCTAssertNil(expected, "\(name): accepted")
             } catch let refusal as Refusal {
                 XCTAssertEqual(refusal.code, expected, "\(name): \(refusal.message)")

@@ -26,23 +26,23 @@ public class VideoObjectTrackingPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private lazy var jobs = TrackJobs(events: TrackJobs.Events(
-        progress: { [weak self] id, state, progress, failure in
-            var event: [String: Any] = ["jobId": id, "state": state, "progress": progress]
-            if let failure = failure { event["failure"] = failure.json }
-            self?.notifyListeners("trackProgress", data: event)
-        },
-        rows: { [weak self] id, run, forward, rows in
-            self?.notifyListeners("trackRows", data: [
-                "jobId": id,
-                "run": run,
-                "direction": forward ? "forward" : "backward",
-                "rows": rows.map(\.json),
-                "reachedMs": Double(rows.last?.timeUs ?? 0) / 1000
-            ])
-        }))
+                                        progress: { [weak self] id, state, progress, failure in
+                                            var event: [String: Any] = ["jobId": id, "state": state, "progress": progress]
+                                            if let failure = failure { event["failure"] = failure.json }
+                                            self?.notifyListeners("trackProgress", data: event)
+                                        },
+                                        rows: { [weak self] id, run, forward, rows in
+                                            self?.notifyListeners("trackRows", data: [
+                                                "jobId": id,
+                                                "run": run,
+                                                "direction": forward ? "forward" : "backward",
+                                                "rows": rows.map(\.json),
+                                                "reachedMs": Double(rows.last?.timeUs ?? 0) / 1000
+                                            ])
+                                        }))
 
     private let models = Models(caches: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("video-object-tracking/models"))
+                                    .appendingPathComponent("video-object-tracking/models"))
     /// Loads compile and open models: off the main thread, several at once.
     private let loads = DispatchQueue(label: "video-object-tracking.loads", qos: .userInitiated, attributes: .concurrent)
     private let backgroundLock = NSLock()
@@ -95,7 +95,8 @@ public class VideoObjectTrackingPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func track(_ call: CAPPluginCall) {
         let options = options(call)
         do {
-            let request = try TrackRequest(options) { VideoFrames.durationMs(TrackRequest.fileURL($0)) }
+            let request = try TrackRequest(options, durationMs: { VideoFrames.durationMs(TrackRequest.fileURL($0)) },
+                                           shownSize: { VideoFrames.shownSize(TrackRequest.fileURL($0)) })
             call.resolve(["jobId": jobs.add(request)])
         } catch let refusal as Refusal {
             call.reject(refusal.message, refusal.code)
@@ -163,7 +164,8 @@ public class VideoObjectTrackingPlugin: CAPPlugin, CAPBridgedPlugin {
             let options = options(call)
             let held = (options["modelId"] as? String).flatMap(models.get)
             request = try DetectRequest(options, labels: { _ in held?.description.labels },
-                                        durationMs: { VideoFrames.durationMs(TrackRequest.fileURL($0)) })
+                                        durationMs: { VideoFrames.durationMs(TrackRequest.fileURL($0)) },
+                                        shownSize: { VideoFrames.shownSize(TrackRequest.fileURL($0)) })
             model = held
         } catch let refusal as Refusal {
             call.reject(refusal.message, refusal.code)

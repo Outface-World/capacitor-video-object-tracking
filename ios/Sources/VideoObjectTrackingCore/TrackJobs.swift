@@ -76,7 +76,9 @@ public final class TrackJobs {
     private let events: Events
 
     /// `open`: the frames of a request's video; a file's by default.
-    public init(events: Events, open: @escaping (TrackRequest) throws -> FrameReader = { try VideoFrames(url: $0.url) }) {
+    public init(events: Events, open: @escaping (TrackRequest) throws -> FrameReader = {
+        try VideoFrames(url: $0.url, shortSide: $0.sphere ? VideoFrames.sphereShortSide : VideoFrames.shortSide)
+    }) {
         self.events = events
         self.open = open
     }
@@ -201,7 +203,7 @@ public final class TrackJobs {
 
     private func run(_ request: TrackRequest) -> TrackRun {
         TrackRun(open: { [open] in try open(request) }, subject: request.subject, seedUs: request.startTimeUs,
-                 startUs: request.rangeStartUs, endUs: request.rangeEndUs)
+                 startUs: request.rangeStartUs, endUs: request.rangeEndUs, sphere: request.sphere)
     }
 
     /// Start the next queued track, if none is running and the app is in the foreground.
