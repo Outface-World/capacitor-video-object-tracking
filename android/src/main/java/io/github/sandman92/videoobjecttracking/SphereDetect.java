@@ -76,8 +76,6 @@ final class SphereDetect {
         /** {@code [x, y, width, height]} as fractions of the frame, {@link Sphere#frameBox}'s. */
         final double[] box;
         final double fieldOfView;
-        /** {@code [x, y, width, height]} as fractions of the view it was seen in, as the decoder gave it. */
-        final double[] inView;
 
         Found(
             String label,
@@ -88,8 +86,7 @@ final class SphereDetect {
             double[] centre,
             double[][] outline,
             double[] box,
-            double fieldOfView,
-            double[] inView
+            double fieldOfView
         ) {
             this.label = label;
             this.confidence = confidence;
@@ -100,12 +97,11 @@ final class SphereDetect {
             this.outline = outline;
             this.box = box;
             this.fieldOfView = fieldOfView;
-            this.inView = inView;
         }
 
         /** The same, named {@code label} with {@code confidence}. */
         Found named(String label, float confidence) {
-            return new Found(label, confidence, view, whole, offAxis, centre, outline, box, fieldOfView, inView);
+            return new Found(label, confidence, view, whole, offAxis, centre, outline, box, fieldOfView);
         }
 
         /**
@@ -195,8 +191,7 @@ final class SphereDetect {
             centre,
             outline,
             Sphere.frameBox(view, cx, cy, w, h),
-            Sphere.boxFieldOfView(centre, view, cx, cy, w, h),
-            new double[] { d.x, d.y, d.width, d.height }
+            Sphere.boxFieldOfView(centre, view, cx, cy, w, h)
         );
     }
 
@@ -300,12 +295,8 @@ final class SphereDetect {
     }
 
     private static Pair pair(Found a, Found b) {
-        if (a.view == b.view) {
-            // The decoder's own measure, in the view's pixels: a view between the two would differ from it.
-            double iou = iouInView(a.inView, b.inView);
-            boolean decoded = iou > ANY_LABEL_IOU || (a.label.equals(b.label) && iou > SAME_LABEL_IOU);
-            return new Pair(iou, !decoded, decoded, decoded);
-        }
+        // The decoder has dropped every box of a view past its thresholds: two left in one view are two subjects.
+        if (a.view == b.view) return new Pair(0, true, false, false);
         double[] o = overlap(a, b);
         if (o == null) return new Pair(0, false, false, false);
         double iou = o[0] / (o[1] + o[2] - o[0]);
@@ -332,13 +323,6 @@ final class SphereDetect {
             }
         }
         return best;
-    }
-
-    private static double iouInView(double[] a, double[] b) {
-        double w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
-        double h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
-        if (w <= 0 || h <= 0) return 0;
-        return (w * h) / (a[2] * a[3] + b[2] * b[3] - w * h);
     }
 
     /**

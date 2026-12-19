@@ -41,8 +41,6 @@ enum SphereDetect {
         /// `[x, y, width, height]` as fractions of the frame, `Sphere.frameBox`'s.
         let box: [Double]
         let fieldOfView: Double
-        /// `[x, y, width, height]` as fractions of the view it was seen in, as the decoder gave it.
-        let inView: [Double]
 
         /// The API's `Detection` for an equirectangular frame: positions to a 100,000th of the
         /// frame, the far edges rounded and the sizes taken from them, as for a flat frame;
@@ -98,8 +96,7 @@ enum SphereDetect {
         let centre = Sphere.middle(outline, from: view.ray(cx, cy))
         return Found(label: d.label, confidence: d.confidence, view: index, whole: whole, offAxis: Sphere.angle(centre, view.forward),
                      centre: centre, outline: outline,
-                     box: Sphere.frameBox(view, cx, cy, w, h), fieldOfView: Sphere.boxFieldOfView(centre, view, cx, cy, w, h),
-                     inView: [Double(d.x), Double(d.y), Double(d.width), Double(d.height)])
+                     box: Sphere.frameBox(view, cx, cy, w, h), fieldOfView: Sphere.boxFieldOfView(centre, view, cx, cy, w, h))
     }
 
     /// Each subject once: boxes of one label grouped, then groups joined where no view holds both. A
@@ -117,7 +114,7 @@ enum SphereDetect {
             let f = order[members.reduce(members[0], min)]
             let named = order[members.reduce(members[0]) { order[$1].confidence > order[$0].confidence ? $1 : $0 }]
             return Found(label: named.label, confidence: named.confidence, view: f.view, whole: f.whole, offAxis: f.offAxis,
-                         centre: f.centre, outline: f.outline, box: f.box, fieldOfView: f.fieldOfView, inView: f.inView)
+                         centre: f.centre, outline: f.outline, box: f.box, fieldOfView: f.fieldOfView)
         }
         let sorted = out.enumerated().sorted { a, b in
             a.element.confidence != b.element.confidence ? a.element.confidence > b.element.confidence : a.offset < b.offset
@@ -187,12 +184,8 @@ enum SphereDetect {
     }
 
     private static func pair(_ a: Found, _ b: Found) -> Pair {
-        if a.view == b.view {
-            // The decoder's own measure, in the view's pixels: a view between the two would differ from it.
-            let iou = iouInView(a.inView, b.inView)
-            let decoded = iou > Double(YoloxDecoder.anyLabelIoU) || (a.label == b.label && iou > Double(YoloxDecoder.sameLabelIoU))
-            return Pair(iou: iou, apart: !decoded, oneLabel: decoded, anyLabel: decoded)
-        }
+        // The decoder has dropped every box of a view past its thresholds: two left in one view are two subjects.
+        if a.view == b.view { return Pair(iou: 0, apart: true, oneLabel: false, anyLabel: false) }
         guard let o = overlap(a, b) else { return Pair(iou: 0, apart: false, oneLabel: false, anyLabel: false) }
         let iou = o.both / (o.areaA + o.areaB - o.both)
         let smaller = min(o.areaA, o.areaB)
@@ -200,13 +193,6 @@ enum SphereDetect {
         let alike = inside && smaller > pieceSize * max(o.areaA, o.areaB)
         let joined = iou > Double(YoloxDecoder.sameLabelIoU) || alike
         return Pair(iou: iou, apart: false, oneLabel: a.label == b.label && (joined || inside), anyLabel: joined)
-    }
-
-    private static func iouInView(_ a: [Double], _ b: [Double]) -> Double {
-        let w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
-        let h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
-        if w <= 0 || h <= 0 { return 0 }
-        return w * h / (a[2] * a[3] + b[2] * b[3] - w * h)
     }
 
     /// The best IoU of a pair that joins groups `g` and `h` in the first stage (`oneLabel`) or the

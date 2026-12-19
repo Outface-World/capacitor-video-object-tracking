@@ -480,8 +480,7 @@ public class SphereDetectTest {
             c,
             new double[][] { c },
             new double[] { 0.999999, 0.4, 0.1, 0.2 },
-            30,
-            new double[] { 0.4, 0.4, 0.2, 0.2 }
+            30
         );
         JSONObject box = f.json().getJSONObject("box");
         assertEquals(0, box.getDouble("x"), 0);

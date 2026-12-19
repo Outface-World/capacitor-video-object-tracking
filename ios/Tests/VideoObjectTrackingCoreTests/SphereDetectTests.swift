@@ -298,7 +298,7 @@ final class SphereDetectTests: XCTestCase {
     func testABoxWhoseLeftEdgeRoundsToTheRightEdgeStartsAtTheLeft() throws {
         let c = Sphere.direction(yaw: 0, pitch: 0)
         let json = SphereDetect.Found(label: "chair", confidence: 0.5, view: 0, whole: true, offAxis: 0, centre: c, outline: [c],
-                                      box: [0.999999, 0.4, 0.1, 0.2], fieldOfView: 30, inView: [0.4, 0.4, 0.2, 0.2]).json
+                                      box: [0.999999, 0.4, 0.1, 0.2], fieldOfView: 30).json
         let box = try XCTUnwrap(json["box"] as? [String: Double])
         XCTAssertEqual(box["x"], 0)
         XCTAssertEqual(box["width"]!, 0.1, accuracy: 1e-9)
