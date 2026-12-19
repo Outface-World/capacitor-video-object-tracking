@@ -279,13 +279,23 @@ the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centr
   `sphereShortSide`), so a view's pixel is about as fine as the frame's. `detect()` reads the frame
   at up to 1024 pixels high on iOS and at its own size on Android.
 - **Following (`SphereFollower`).** The tracker runs on a 480 × 480 view pointed at the subject,
-  twice as wide as the subject as an angle and from 60° to 120°. Once the subject's centre is more
-  than 60 px from the view's middle, the view turns to point at it, and the tracker's points and
-  box are carried into the new view (`SubjectTracker.move`) and the view drawn again from the same
-  frame. Within 75° of the horizon the view turns upright, its top towards the point overhead, so
-  a subject standing upright stays upright in it. Nearer the poles it turns the shortest way, since
-  "upright" turns half a circle as the subject passes over the pole. A subject is followed across
-  the edges and over the poles with no special case: the view never sees either.
+  twice as wide as the subject as an angle, at most 120°, and never so narrow that its middle
+  samples the frame finer than the frame's own rows (`viewDeg`): about 93° on a frame 720 high.
+  A narrower view enlarges the frame, which smooths a point's patch until it has no texture to
+  follow. Once the subject's centre is more than 60 px from the view's middle, the view turns to
+  point at it, and the tracker's points and box are carried into the new view
+  (`SubjectTracker.move`) and the view drawn again from the same frame. A point the new view
+  cannot place, more than 90° from its middle, is lost; one the start view cannot place has
+  nothing to follow. Within 75° of the horizon the view turns upright, its top towards the point
+  overhead, so a subject standing upright stays upright in it. Nearer the poles it turns the
+  shortest way, since "upright" turns half a circle as the subject passes over the pole. A subject
+  is followed across the edges and over the poles with no special case: the view never sees either.
+- **The box turns with the view.** The tracker's box stays square to the view, so where the view
+  is not upright at the box, the box is the box round the one drawn, turned by how far the view is
+  turned from upright there (`uprightRoll`, `SubjectBox.turn`). It is worked out on every turn of
+  the view, and on every frame while the view turns the shortest way, always from the drawn size,
+  so it never grows step by step. A tall box round a standing subject stays tall after the view
+  turns upright again on its way down from near a pole.
 - **The start box.** A box drawn on the frame is carried into the view as the box round its middle
   (the box's own middle, yaw and pitch halfway across) with the same spread as its area seen in
   the view (`Sphere.region`, `Sphere.viewBox`). The box round its outline would be mostly
@@ -297,10 +307,10 @@ the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centr
 - **Rows.** A row's box is the box of the frame round the tracked box's outline (`Sphere.frameBox`):
   across the edges it starts before 1 and runs past it, and over a pole it is the frame's width
   and reaches the top or the bottom. Its `yaw` and `pitch` are the direction of the box's centre,
-  or the mean of the points still followed. Its `fieldOfView` is, for a box, the circle round that
-  direction through the farthest corner, 1.1 times wider (`BOX_FOV_SPARE`) so that a direction a
-  degree or two off still holds the subject; for points, the smallest circle round the direction
-  that holds them.
+  or the mean of the points still followed. Its `fieldOfView` is the smallest circle round that
+  direction that holds the whole box, through its farthest corner, or every point still followed,
+  with no margin. The tracker carries the start box at its size, so the subject's own corners can
+  lie a little outside it: on the test clips up to 0.4°.
 - **Detecting (`SphereDetect`).** The model runs on fourteen square views 110° across: six round
   the horizon every 60°, and four at 60° above and four at 60° below, every 90°. Each is upright,
   so a subject standing upright at 60° above or below is upright and whole in one, and the point
@@ -310,10 +320,12 @@ the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centr
 - **Merging.** Views overlap, so a subject is seen more than once. Detections are taken whole
   ones first (a box more than 2 px inside its view), then nearest their view's middle, and each
   joins the first earlier one that is the same subject, kept or not: compared in a view pointed
-  between them, an intersection over union above 0.7 with any label, or above 0.45 with the same
-  label, or the same label with the overlap more than 0.7 of the smaller box (0.5 when one is cut
-  by its view's edge). The first of each group stands for it, with the group's highest
-  confidence. Then the most confident first, and `maxResults` of them.
+  between them, an intersection over union above 0.7, or above 0.45, or the overlap more than 0.7
+  of the smaller box (0.5 when one is cut by its view's edge). Below 0.7 two boxes of one view
+  must share a label, as on flat video, but boxes from two views need not: the model can name one
+  subject a chair from one angle and a bench from another. The first of each group stands for it,
+  with the label and confidence of the group's most confident. Then the most confident first, and
+  `maxResults` of them. A `labels` filter drops other labels before the merge.
 - **Refusals.** A video whose frame as displayed is not twice as wide as high, within 1 %, is
   refused as `not-equirectangular` before a frame is decoded. Nothing checks that it is stitched.
 
