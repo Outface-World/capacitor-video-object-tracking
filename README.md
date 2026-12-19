@@ -8,7 +8,7 @@ The plugin also finds subjects in one frame with an object detection model the a
 
 Everything runs on the device. The plugin makes no network request and uploads nothing.
 
-360° footage is planned and is not in this version.
+Both work on 360° video too: a stitched equirectangular file, followed and searched over the whole sphere.
 
 ## Install
 
@@ -84,6 +84,29 @@ const { jobId } = await VideoObjectTracking.track({ video, startTimeMs: timeMs, 
 - **A `content://` video.** Android ends the access a picker gave to a URI with the app's process, unless the app keeps it. Where the URI offers that (the system photo picker, the document picker), the plugin keeps it from `track()` until the job ends, with `takePersistableUriPermission`, and then gives it up. Access the app had kept before `track()` is left alone: an app that needs the access after the job keeps it first. Where a URI's access cannot be kept and ends with the app's process, a job that has not finished is dropped at its next run: it sends `trackProgress` with the state `unknown`, and `getJob()` answers `unknown`.
 - **Streaming.** With `stream: true` the job sends `trackRows` events as it goes. A job that starts again sends its rows again with the next `run` number: drop the rows of earlier runs.
 
+## 360° video
+
+```typescript
+const { jobId } = await VideoObjectTracking.track({
+  video,
+  startTimeMs: 4200,
+  projection: 'equirectangular',
+  box: { x: 0.97, y: 0.42, width: 0.06, height: 0.17 }, // across the right edge onto the left
+});
+const { detections } = await VideoObjectTracking.detect({ modelId, video, timeMs: 4200, projection: 'equirectangular' });
+```
+
+- **The file.** `projection: 'equirectangular'` is for a stitched 360° video in the equirectangular projection: the whole sphere round the camera in one frame twice as wide as it is high. A file whose frame as displayed is not 2:1 within 1 % is refused as `not-equirectangular`. Nothing checks that the file is stitched: a camera's raw file of two fisheye pictures side by side can be 2:1 too, and is then followed as if it were the sphere. Stitch it first, in the camera's app or tool. A decoder that cannot open the file's size fails the job as `unreadable-video`; Android's emulators stop at 4096 pixels wide, and so do many phones (see "Measurements").
+- **Directions.** Across the frame, yaw runs from -180° at the left edge through 0 at the middle to 180° at the right, positive to the right. Down the frame, pitch runs from 90° at the top (straight overhead) through 0 on the horizon, the middle row, to -90° at the bottom (straight underfoot). Yaw is 0 straight overhead and underfoot.
+- **Rows and detections** carry `yaw` and `pitch`, the direction of the subject's centre, and `fieldOfView`, the angle across a circle round that direction that holds the subject: for a box the circle through its farthest corner and a tenth wider, for points the smallest circle round them. A flat view pointed at `yaw` and `pitch`, `fieldOfView` wide, shows the subject. A `lost` row carries none of the three.
+- **Boxes across the edges.** A box across the left and right edges has `0 <= x < 1` and `x + width > 1`: it runs on past the right edge and onto the left by `x + width - 1`. Draw it in two parts. `track()` takes such a box on an equirectangular video, no wider than the frame. On a flat video a box past the right edge is refused as `position-outside-frame`.
+- **Boxes over the poles.** A box round the point straight overhead or underfoot is the frame's full width, `x` 0 and `width` 1, and reaches the top or the bottom. Its `yaw` and `pitch` say where the subject is.
+- **Following.** The subject is followed everywhere, across the left and right edges and over the poles, both ways in time. The plugin follows it on a 480 × 480 flat view cut round it from each frame and turns the view after it: upright, its top towards the point overhead, within 75° of the horizon, and the shortest way nearer the poles. Rows are not smoothed. Frames are read at 720 pixels high.
+- **Detecting.** `detect()` runs the model on 14 square flat views, each 110° across, that cover the sphere: six round the horizon at yaw 0, ±60, ±120 and 180, and four at 60° above and four at 60° below at yaw 0, ±90 and 180. Each view is upright, so a subject standing upright at 60° above or below is upright in one; the points overhead and underfoot are 30° from the middle of four views. A subject seen in more than one view is returned once. `labels`, `minConfidence` and `maxResults` apply to the whole result. A detection on an equirectangular video can be passed to `track()` as `subject` with the same `projection`.
+- **Jobs.** Streaming, `getJob()`, `cancel()`, the background and the queue work as for a flat video, and a job the system starts again keeps its projection.
+
+`docs/how-it-works.md` → "360° video" says how the views are made and the detections merged.
+
 ## Models
 
 The app supplies the model: the plugin loads a file and ships none.
@@ -132,7 +155,7 @@ WorkManager, which runs the jobs, declares permissions in its own manifest: `WAK
 
 ## Example app
 
-`example-app/` is a small Capacitor app that picks a video or uses a generated clip, takes a box or up to three points on a frame, runs a streaming track and draws the result over the video. It also shows `deviceInfo()`, loads a model and benchmarks it, draws what `detect()` finds on the paused frame, and tracks the box tapped. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run it.
+`example-app/` is a small Capacitor app that picks a video or uses a generated clip, takes a box or up to three points on a frame, runs a streaming track and draws the result over the video. It also shows `deviceInfo()`, loads a model and benchmarks it, draws what `detect()` finds on the paused frame, and tracks the box tapped. With **360°** on, it tracks and detects on an equirectangular video, shows each row's yaw, pitch and field of view, and draws a follow view: a flat view of the playing video pointed where the subject is. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run it.
 
 ## Measurements
 
@@ -153,6 +176,15 @@ How long `detect()` took on one frame of a 1080p clip (the example app's object 
 | iOS simulator: iPhone 18 Pro, iOS 27.0, on the same Mac; debug build | 212 ms | 14.3 ms |
 | Android phone | not measured | not measured |
 | iPhone | not measured | not measured |
+
+360° video: how long one track took over 30 s of a stitched equirectangular clip (HEVC, 30 frames a second, 900 rows), a box drawn round the card on the first frame, and how long `detect()` took on its frame at 1 s with the test model. The clips are what `npm run fixtures:sphere -- --measure` makes, 5760 × 2880 (5.7K) and 3840 × 1920 (4K); CONTRIBUTING.md says how the table is filled. The emulator and the simulator ran the model on the CPU.
+
+| Device | 5.7K track | 5.7K `detect()` | 4K track | 4K `detect()` |
+|---|---|---|---|---|
+| Android emulator: Android 16 (API 36), arm64, on an Apple M6 Mac; debug build | cannot read: its decoders stop at 4096 × 4096, and the job fails as `unreadable-video` | cannot read | 415.3 s | 26.7 s |
+| iOS simulator: iPhone 18 Pro, iOS 27.0, on the same Mac; release build | 5.5 s | 856 ms | 5.6 s | 480 ms |
+| Android phone | not measured | not measured | not measured | not measured |
+| iPhone | not measured | not measured | not measured | not measured |
 
 ## API
 
@@ -449,16 +481,17 @@ hold, `interrupted` on iOS when the app went to the background during the runs, 
 
 #### TrackOptions
 
-| Prop                    | Type                                            | Description                                                                                                                                                                                                                                                                                                                                                                                                                                           | Default                       | Since |
-| ----------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----- |
-| **`video`**             | <code>string</code>                             | The video file on the device: an absolute path, a `file://` URL or, on Android, a `content://` URI. Any other URL is refused as `network-url`. iOS reads the container type from the file's extension. On Android the plugin keeps the app's access to a `content://` URI until the job ends, where the URI offers that. Where it does not and the access ends with the app's process, a job that has not finished is dropped and reads as `unknown`. |                               | 0.1.0 |
-| **`startTimeMs`**       | <code>number</code>                             | The time of the start frame, the frame the box or points were placed on, in milliseconds of the video's presentation time. The start frame is the last frame shown at or before this time.                                                                                                                                                                                                                                                            |                               | 0.1.0 |
-| **`range`**             | <code><a href="#timerange">TimeRange</a></code> | The part of the video to track. It must hold `startTimeMs`. Without it, the whole video is tracked.                                                                                                                                                                                                                                                                                                                                                   |                               | 0.1.0 |
-| **`box`**               | <code><a href="#box">Box</a></code>             | The subject as a box on the start frame. Give one of `box`, `points` and `subject`.                                                                                                                                                                                                                                                                                                                                                                   |                               | 0.1.0 |
-| **`points`**            | <code>Point[]</code>                            | The subject as one to three points on the start frame, followed together in one job. Give one of `box`, `points` and `subject`.                                                                                                                                                                                                                                                                                                                       |                               | 0.1.0 |
-| **`subject`**           | <code><a href="#detection">Detection</a></code> | The subject as a detection from `detect()`, with the `timeMs` that `detect()` returned as `startTimeMs`. The track starts from the detection's box on that frame and runs as a track from a drawn box, and `getJob()` reports the detection's label. Give one of `box`, `points` and `subject`. The model need not stay loaded.                                                                                                                       |                               | 0.2.0 |
-| **`stream`**            | <code>boolean</code>                            | Send the rows in `trackRows` events while the job runs. The finished path holds the same rows either way.                                                                                                                                                                                                                                                                                                                                             | <code>false</code>            | 0.1.0 |
-| **`notificationTitle`** | <code>string</code>                             | Android only. The title of the notification shown while a track over more than a minute of video runs as a foreground service.                                                                                                                                                                                                                                                                                                                        | <code>"Tracking video"</code> | 0.1.0 |
+| Prop                    | Type                                              | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Default                       | Since |
+| ----------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----- |
+| **`video`**             | <code>string</code>                               | The video file on the device: an absolute path, a `file://` URL or, on Android, a `content://` URI. Any other URL is refused as `network-url`. iOS reads the container type from the file's extension. On Android the plugin keeps the app's access to a `content://` URI until the job ends, where the URI offers that. Where it does not and the access ends with the app's process, a job that has not finished is dropped and reads as `unknown`.            |                               | 0.1.0 |
+| **`startTimeMs`**       | <code>number</code>                               | The time of the start frame, the frame the box or points were placed on, in milliseconds of the video's presentation time. The start frame is the last frame shown at or before this time.                                                                                                                                                                                                                                                                       |                               | 0.1.0 |
+| **`range`**             | <code><a href="#timerange">TimeRange</a></code>   | The part of the video to track. It must hold `startTimeMs`. Without it, the whole video is tracked.                                                                                                                                                                                                                                                                                                                                                              |                               | 0.1.0 |
+| **`box`**               | <code><a href="#box">Box</a></code>               | The subject as a box on the start frame. Give one of `box`, `points` and `subject`.                                                                                                                                                                                                                                                                                                                                                                              |                               | 0.1.0 |
+| **`points`**            | <code>Point[]</code>                              | The subject as one to three points on the start frame, followed together in one job. Give one of `box`, `points` and `subject`.                                                                                                                                                                                                                                                                                                                                  |                               | 0.1.0 |
+| **`subject`**           | <code><a href="#detection">Detection</a></code>   | The subject as a detection from `detect()`, with the `timeMs` that `detect()` returned as `startTimeMs`. The track starts from the detection's box on that frame and runs as a track from a drawn box, and `getJob()` reports the detection's label. Give one of `box`, `points` and `subject`. The model need not stay loaded.                                                                                                                                  |                               | 0.2.0 |
+| **`stream`**            | <code>boolean</code>                              | Send the rows in `trackRows` events while the job runs. The finished path holds the same rows either way.                                                                                                                                                                                                                                                                                                                                                        | <code>false</code>            | 0.1.0 |
+| **`notificationTitle`** | <code>string</code>                               | Android only. The title of the notification shown while a track over more than a minute of video runs as a foreground service.                                                                                                                                                                                                                                                                                                                                   | <code>"Tracking video"</code> | 0.1.0 |
+| **`projection`**        | <code><a href="#projection">Projection</a></code> | `'equirectangular'` for a stitched 360° video in the equirectangular projection, whose frame is twice as wide as it is high. The subject is followed over the whole sphere: across the left and right edges and over the points straight overhead and underfoot. Each row also carries `yaw`, `pitch` and `fieldOfView`, and a box may run on past the right edge onto the left. Without it, the video is flat. Any other value is refused as `invalid-options`. |                               | 0.3.0 |
 
 
 #### TimeRange
@@ -472,6 +505,11 @@ hold, `interrupted` on iOS when the app went to the background during the runs, 
 #### Box
 
 A box as fractions of the frame as displayed (after the video's rotation), from the top left.
+
+On an equirectangular video (`projection: 'equirectangular'`) a box across the left and right
+edges has `0 &lt;= x &lt; 1` and `x + width &gt; 1`: it runs on past the right edge and onto the left by
+`x + width - 1`. A box over the point straight overhead or underfoot is the frame's full width,
+`x` 0 and `width` 1, and reaches the top or the bottom.
 
 | Prop         | Type                | Description                                     | Since |
 | ------------ | ------------------- | ----------------------------------------------- | ----- |
@@ -493,11 +531,14 @@ A point as fractions of the frame as displayed (after the video's rotation), fro
 
 #### Detection
 
-| Prop             | Type                                | Description                                                                                | Since |
-| ---------------- | ----------------------------------- | ------------------------------------------------------------------------------------------ | ----- |
-| **`box`**        | <code><a href="#box">Box</a></code> | Where the subject is, as fractions of the frame as displayed (after the video's rotation). | 0.2.0 |
-| **`label`**      | <code>string</code>                 | The model's label for the subject, as the model names it.                                  | 0.2.0 |
-| **`confidence`** | <code>number</code>                 | The model's confidence in the detection, 0 to 1.                                           | 0.2.0 |
+| Prop              | Type                                | Description                                                                                                                                                    | Since |
+| ----------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`box`**         | <code><a href="#box">Box</a></code> | Where the subject is, as fractions of the frame as displayed (after the video's rotation).                                                                     | 0.2.0 |
+| **`label`**       | <code>string</code>                 | The model's label for the subject, as the model names it.                                                                                                      | 0.2.0 |
+| **`confidence`**  | <code>number</code>                 | The model's confidence in the detection, 0 to 1.                                                                                                               | 0.2.0 |
+| **`yaw`**         | <code>number</code>                 | Equirectangular videos only: the direction of the box's centre across, degrees, as `TrackRow.yaw`.                                                             | 0.3.0 |
+| **`pitch`**       | <code>number</code>                 | Equirectangular videos only: the direction of the box's centre up and down, degrees, as `TrackRow.pitch`.                                                      | 0.3.0 |
+| **`fieldOfView`** | <code>number</code>                 | Equirectangular videos only: the angle across a circle round `yaw` and `pitch` that holds the box, degrees, as <a href="#trackrow">`TrackRow.fieldOfView`</a>. | 0.3.0 |
 
 
 #### TrackJob
@@ -522,13 +563,16 @@ A point as fractions of the frame as displayed (after the video's rotation), fro
 
 #### TrackRow
 
-| Prop             | Type                                              | Description                                                                                                                                                                                                                                                  | Since |
-| ---------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
-| **`timeMs`**     | <code>number</code>                               | The frame's presentation time, in milliseconds.                                                                                                                                                                                                              | 0.1.0 |
-| **`state`**      | <code><a href="#trackstate">TrackState</a></code> | `tracked` while the box, or at least one point, is followed. `lost` on the row that ends a side.                                                                                                                                                             | 0.1.0 |
-| **`confidence`** | <code>number</code>                               | The tracker's own score for this row, 0 to 1: how closely what it follows still matches the frame before. For points, the lowest score among the points still followed. 0 on a `lost` row. It compares rows of this plugin with each other and nothing else. | 0.1.0 |
-| **`box`**        | <code><a href="#box">Box</a></code>               | The box on this frame, for a box track. Absent on a `lost` row.                                                                                                                                                                                              | 0.1.0 |
-| **`points`**     | <code>TrackedPoint[]</code>                       | Each point on this frame, in the order given to `track()`, for a points track.                                                                                                                                                                               | 0.1.0 |
+| Prop              | Type                                              | Description                                                                                                                                                                                                                                                                                                                                                       | Since |
+| ----------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`timeMs`**      | <code>number</code>                               | The frame's presentation time, in milliseconds.                                                                                                                                                                                                                                                                                                                   | 0.1.0 |
+| **`state`**       | <code><a href="#trackstate">TrackState</a></code> | `tracked` while the box, or at least one point, is followed. `lost` on the row that ends a side.                                                                                                                                                                                                                                                                  | 0.1.0 |
+| **`confidence`**  | <code>number</code>                               | The tracker's own score for this row, 0 to 1: how closely what it follows still matches the frame before. For points, the lowest score among the points still followed. 0 on a `lost` row. It compares rows of this plugin with each other and nothing else.                                                                                                      | 0.1.0 |
+| **`box`**         | <code><a href="#box">Box</a></code>               | The box on this frame, for a box track. Absent on a `lost` row.                                                                                                                                                                                                                                                                                                   | 0.1.0 |
+| **`points`**      | <code>TrackedPoint[]</code>                       | Each point on this frame, in the order given to `track()`, for a points track.                                                                                                                                                                                                                                                                                    | 0.1.0 |
+| **`yaw`**         | <code>number</code>                               | Equirectangular tracks only, absent on a `lost` row. The direction of the subject's centre across, in degrees from -180 to 180: 0 at the middle of the frame, positive to the right, ±180 at the left and right edges. 0 straight overhead and underfoot. For points, the centre of the points still followed.                                                    | 0.3.0 |
+| **`pitch`**       | <code>number</code>                               | Equirectangular tracks only, absent on a `lost` row. The direction of the subject's centre up and down, in degrees from -90 to 90: 0 on the horizon, the middle row of the frame, positive up, 90 straight overhead.                                                                                                                                              | 0.3.0 |
+| **`fieldOfView`** | <code>number</code>                               | Equirectangular tracks only, absent on a `lost` row. The angle across a circle round `yaw` and `pitch` that holds the subject, in degrees: for a box, the circle through the box's farthest corner and a tenth wider; for points, the smallest circle that holds the points still followed. A flat view pointed at `yaw` and `pitch` this wide shows the subject. | 0.3.0 |
 
 
 #### TrackedPoint
@@ -647,14 +691,15 @@ of its input. The conversion script writes all three into the model's metadata.
 
 #### DetectOptions
 
-| Prop                | Type                  | Description                                                                                                                    | Default           | Since |
-| ------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------- | ----- |
-| **`modelId`**       | <code>string</code>   | A model id from `loadModel()`.                                                                                                 |                   | 0.2.0 |
-| **`video`**         | <code>string</code>   | The video file on the device, as for `track()`: an absolute path, a `file://` URL or, on Android, a `content://` URI.          |                   | 0.2.0 |
-| **`timeMs`**        | <code>number</code>   | The time of the frame, in milliseconds of the video's presentation time. The frame used is the last one shown at or before it. |                   | 0.2.0 |
-| **`labels`**        | <code>string[]</code> | Keep only detections with these labels. Each must be one of the model's labels.                                                |                   | 0.2.0 |
-| **`minConfidence`** | <code>number</code>   | Drop detections whose confidence is under this, 0 to 1.                                                                        | <code>0.25</code> | 0.2.0 |
-| **`maxResults`**    | <code>number</code>   | Return at most this many detections, the most confident.                                                                       | <code>100</code>  | 0.2.0 |
+| Prop                | Type                                              | Description                                                                                                                                                                                                                                                                                                                                                                                       | Default           | Since |
+| ------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ----- |
+| **`modelId`**       | <code>string</code>                               | A model id from `loadModel()`.                                                                                                                                                                                                                                                                                                                                                                    |                   | 0.2.0 |
+| **`video`**         | <code>string</code>                               | The video file on the device, as for `track()`: an absolute path, a `file://` URL or, on Android, a `content://` URI.                                                                                                                                                                                                                                                                             |                   | 0.2.0 |
+| **`timeMs`**        | <code>number</code>                               | The time of the frame, in milliseconds of the video's presentation time. The frame used is the last one shown at or before it.                                                                                                                                                                                                                                                                    |                   | 0.2.0 |
+| **`labels`**        | <code>string[]</code>                             | Keep only detections with these labels. Each must be one of the model's labels.                                                                                                                                                                                                                                                                                                                   |                   | 0.2.0 |
+| **`minConfidence`** | <code>number</code>                               | Drop detections whose confidence is under this, 0 to 1.                                                                                                                                                                                                                                                                                                                                           | <code>0.25</code> | 0.2.0 |
+| **`maxResults`**    | <code>number</code>                               | Return at most this many detections, the most confident.                                                                                                                                                                                                                                                                                                                                          | <code>100</code>  | 0.2.0 |
+| **`projection`**    | <code><a href="#projection">Projection</a></code> | `'equirectangular'` for a stitched 360° video in the equirectangular projection. The model runs on fourteen flat views that together cover the sphere, and a subject seen in more than one is returned once. `labels`, `minConfidence` and `maxResults` apply to the whole result. Each detection also carries `yaw`, `pitch` and `fieldOfView`. Any other value is refused as `invalid-options`. |                   | 0.3.0 |
 
 
 #### DeviceInfo
@@ -688,6 +733,14 @@ of its input. The conversion script writes all three into the model's metadata.
 
 
 ### Type Aliases
+
+
+#### Projection
+
+The projection of a 360° video: `'equirectangular'`, a stitched frame twice as wide as it is
+high, with yaw across it and pitch down it. Nothing checks that the file is stitched.
+
+<code>'equirectangular'</code>
 
 
 #### TrackJobState

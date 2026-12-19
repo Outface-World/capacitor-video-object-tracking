@@ -2,6 +2,18 @@
 
 Every release is listed here, newest first. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.3.0 (unreleased)
+
+- `track()` and `detect()` take `projection: 'equirectangular'` for a stitched 360° video. A
+  subject is followed across the left and right edges and over the points straight overhead and
+  underfoot, and `detect()` searches the whole sphere on 14 flat views and returns each subject
+  once.
+- Rows and detections on such a video carry `yaw`, `pitch` and `fieldOfView`. A box may run on
+  past the right edge onto the left, and a box over a pole is the frame's full width.
+- A video not twice as wide as high, within 1 %, is refused as `not-equirectangular`.
+- The example app has a 360° clip and switch, shows each row's direction and draws a follow view
+  pointed at the subject.
+
 ## 0.2.0 (unreleased)
 
 - `loadModel()` loads an object detection model the app supplies: a `.tflite` file on Android, a

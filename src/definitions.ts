@@ -826,7 +826,7 @@ export interface DetectOptions {
 
   /**
    * `'equirectangular'` for a stitched 360° video in the equirectangular projection. The model
-   * runs on eight flat views that together cover the sphere, and a subject seen in more than one
+   * runs on fourteen flat views that together cover the sphere, and a subject seen in more than one
    * is returned once. `labels`, `minConfidence` and `maxResults` apply to the whole result. Each
    * detection also carries `yaw`, `pitch` and `fieldOfView`. Any other value is refused as
    * `invalid-options`.

@@ -18,9 +18,10 @@
 | `ios/Sources/VideoObjectTrackingCore/` | The iOS tracker, the `AVAssetReader` frame reader, the job queue, and the Core ML models and detection. No Capacitor import |
 | `ios/Sources/VideoObjectTrackingPlugin/` | The Capacitor bridge over the core |
 | `ios/CoreTests/` | A Swift package of symlinks that builds the core and its tests without Capacitor |
-| `test-vectors/` | Cases every platform runs: `refusals.json` (`track()`), `models.json` (`loadModel()`), `detect-refusals.json` and `yolox.json` (the decoder). All three unit suites read them |
+| `test-vectors/` | Cases every platform runs: `refusals.json` (`track()`), `models.json` (`loadModel()`), `detect-refusals.json`, `yolox.json` (the decoder) and `sphere.json` (directions, views and boxes on the sphere). All three unit suites read them |
 | `tools/` | `models.py`, which converts YOLOX checkpoints and fetches the test model, and its pinned requirements and tests |
 | `test-fixtures/object/` | The object clips for the model tests, made from one public-domain photograph by `make-clips.mjs` |
+| `test-fixtures/sphere/` | The equirectangular clips for the 360° tests, the same photograph on a card drawn over the sphere by `make-clips.mjs`, with the card's true direction in every frame |
 | `example-app/` | A Capacitor app that draws a streamed track over the playing video |
 | `scripts/` | `build-in-app.mjs` and `test-ios-simulator.mjs` |
 | `docs/how-it-works.md` | How the tracker, a run, the jobs, the models and detection work on each platform, and why |
@@ -46,6 +47,7 @@ to how a subject is followed, sampled or lost is made on both, with the same tes
 | `npm run models:fetch` | Downloads, checks and converts the test model into `models/` and the example app |
 | `npm run models:convert -- …` | Converts a YOLOX checkpoint; the README's "Converting a model" has the options |
 | `npm run fixtures:object` | Makes the object clips again from the photograph, with `ffmpeg` |
+| `npm run fixtures:sphere` | Makes the equirectangular clips again, with `ffmpeg`; `-- --measure [file] [--size WxH]` makes the 30 s clip for the 360° measurements instead, 5760 × 2880 unless sized |
 | `npm run test:ios:simulator -- <UDID>` | The XCTest suite on a booted iOS simulator |
 | `npm run test:app -- <capacitor>` | Packs the plugin, installs it in a new app made by that Capacitor's CLI and builds the app. `<capacitor>` is `7`, `8` or an exact release; `--platforms android,ios-spm,ios-cocoapods` picks the builds |
 
@@ -90,6 +92,9 @@ A change to behaviour comes with a test that fails without it.
   the object clip is found once, its centre within 5 % of the frame's width, in both clips.
 - A change to how a model is checked or its output decoded is added to `test-vectors/` first,
   then made on both platforms.
+- A change to the sphere's geometry is added to `test-vectors/sphere.json` first, then made on
+  both platforms. The 360° tests on a device and `test:ios` track and detect on the clips of
+  `test-fixtures/sphere/`, each row and detection within 3° of the card's true direction.
 - No test and no part of the plugin makes a network request. Only `tools/models.py fetch`
   downloads, and it checks each download's SHA-256.
 
@@ -103,8 +108,8 @@ npm run sync
 npx cap run android   # or: npx cap run ios
 ```
 
-`example-app/README.md` says what the app shows. Its generated clip is committed;
-`npm run clip` in `example-app/` makes it again with `ffmpeg`.
+`example-app/README.md` says what the app shows. Its generated clips are committed;
+`npm run clip` and `npm run clip:sphere` in `example-app/` make them again with `ffmpeg`.
 
 ## Measurements
 
@@ -116,6 +121,18 @@ nobody has measured says `not measured`.
 
 The detection table is filled from the example app with the test model: **Benchmark**, then
 **Use the object clip**, pause at 1 s, **Detect**, and write down the two times the app shows.
+
+The 360° table is filled from the measurement tests, on the clips that `npm run fixtures:sphere --
+--measure` (5760 × 2880) and `-- --measure --size 3840x1920` make: a box tracked over 30 s from
+the first frame, and `detect()` with the test model on the frame at 1 s. The tests are skipped
+unless they are given a clip.
+
+- Android: push the clip, then run `SphereMeasureTest` with it named (its comment has the commands).
+  The times are in logcat under `SphereMeasureTest`.
+- iOS simulator: `xcodebuild test` in `ios/CoreTests` with
+  `-only-testing:VideoObjectTrackingCoreTests/SphereMeasureTests`, `-configuration Release` and
+  `ENABLE_TESTABILITY=YES`, and the clip's path in `TEST_RUNNER_MEASURE_VIDEO`. The times are in the
+  test's output.
 
 ## The workflows
 

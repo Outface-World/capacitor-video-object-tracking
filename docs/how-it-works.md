@@ -261,6 +261,66 @@ its output.
 `test-vectors/yolox.json` holds made-up outputs with the detections each must give, and
 `test-vectors/detect-refusals.json` the refused calls. Both platforms run both.
 
+## 360° video
+
+With `projection: 'equirectangular'` a frame is the whole sphere round the camera: yaw runs across
+it from -180° at the left edge to 180° at the right, and pitch down it from 90° at the top to -90°
+at the bottom. `Sphere` holds the geometry on both platforms. A direction is a unit vector, x to
+the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centres.
+
+- **Why views.** The flat tracker and a detector trained on flat photographs both expect a
+  picture in which straight lines are straight and a subject keeps its shape as it moves. The
+  equirectangular frame stretches a subject sideways towards the poles, cuts it in two at the left
+  and right edges and spreads the point overhead across the whole top row. A flat view cut from
+  the sphere, a perspective camera at its centre pointed at a direction (`Sphere.View`), has none
+  of that. `View.render` draws a view's brightness from the frame bilinearly; `Letterbox.fillView`
+  draws a model's input in colour, averaging up to 4 × 4 samples per input pixel.
+- **Frames.** An equirectangular track reads frames at 720 pixels high (`SPHERE_SHORT_SIDE`,
+  `sphereShortSide`), so a view's pixel is about as fine as the frame's. `detect()` reads the frame
+  at up to 1024 pixels high on iOS and at its own size on Android.
+- **Following (`SphereFollower`).** The tracker runs on a 480 × 480 view pointed at the subject,
+  twice as wide as the subject as an angle and from 60° to 120°. Once the subject's centre is more
+  than 60 px from the view's middle, the view turns to point at it, and the tracker's points and
+  box are carried into the new view (`SubjectTracker.move`) and the view drawn again from the same
+  frame. Within 75° of the horizon the view turns upright, its top towards the point overhead, so
+  a subject standing upright stays upright in it. Nearer the poles it turns the shortest way, since
+  "upright" turns half a circle as the subject passes over the pole. A subject is followed across
+  the edges and over the poles with no special case: the view never sees either.
+- **The start box.** A box drawn on the frame is carried into the view as the box round its middle
+  (the box's own middle, yaw and pitch halfway across) with the same spread as its area seen in
+  the view (`Sphere.region`, `Sphere.viewBox`). The box round its outline would be mostly
+  background near a pole, where a box of the frame covers far more than its subject. A box as wide
+  as the frame has no middle yaw: its middle is the mean of its area, the pole for a box that
+  reaches the top or the bottom. In the view, the tracker follows the subject's own points and not
+  the picture across the whole box (`SubjectTracker.forBoxAroundSubject`), since the box may hold
+  some background.
+- **Rows.** A row's box is the box of the frame round the tracked box's outline (`Sphere.frameBox`):
+  across the edges it starts before 1 and runs past it, and over a pole it is the frame's width
+  and reaches the top or the bottom. Its `yaw` and `pitch` are the direction of the box's centre,
+  or the mean of the points still followed. Its `fieldOfView` is, for a box, the circle round that
+  direction through the farthest corner, 1.1 times wider (`BOX_FOV_SPARE`) so that a direction a
+  degree or two off still holds the subject; for points, the smallest circle round the direction
+  that holds them.
+- **Detecting (`SphereDetect`).** The model runs on fourteen square views 110° across: six round
+  the horizon every 60°, and four at 60° above and four at 60° below, every 90°. Each is upright,
+  so a subject standing upright at 60° above or below is upright and whole in one, and the point
+  overhead and underfoot is 30° from the middle of four. A detection's direction is the middle of
+  its box seen straight on (`Sphere.middle`): far from a view's axis the view stretches the far
+  side of a subject, and the middle of its box lies off the subject's.
+- **Merging.** Views overlap, so a subject is seen more than once. Detections are taken whole
+  ones first (a box more than 2 px inside its view), then nearest their view's middle, and each
+  joins the first earlier one that is the same subject, kept or not: compared in a view pointed
+  between them, an intersection over union above 0.7 with any label, or above 0.45 with the same
+  label, or the same label with the overlap more than 0.7 of the smaller box (0.5 when one is cut
+  by its view's edge). The first of each group stands for it, with the group's highest
+  confidence. Then the most confident first, and `maxResults` of them.
+- **Refusals.** A video whose frame as displayed is not twice as wide as high, within 1 %, is
+  refused as `not-equirectangular` before a frame is decoded. Nothing checks that it is stitched.
+
+`test-vectors/sphere.json` holds directions, frame positions, boxes as regions and views, which both
+platforms check. `SphereTrackTest`, `SphereTest` and `SphereDetectTest` (JUnit, generated frames and
+a stand-in model) and `SphereTests` (XCTest) hold the rest.
+
 ## Requests
 
 `TrackRequest` checks a `track()` call's options on each platform, in the order
@@ -283,3 +343,11 @@ it is within 0.7 %. With no checkpoint, `npm run models:check` makes a
 stand-in with YOLOX's tensors and no training, which finds bright patches: the tests check that
 its detections lie on the cut-out and are the same in both clips, which tests the loading, the
 fit, the turn and the decoding without a trained model.
+
+The 360° tests use `test-fixtures/sphere/`: the same chair on a card 30° high, drawn as a camera at
+the sphere's centre sees it, moving across the left and right edges, along 60° above and below the
+horizon, and over the points overhead and underfoot, each clip with the card's true direction, size
+and box in every frame. A box drawn on frame 0, 45 or 90 is followed through the whole clip with
+every row within 3° of the card (`SphereOnDeviceTest`, `SphereTests`), and the test model finds the
+chair once on each path, also within 3°. On the Android emulator and on a Mac the rows are within
+2.1° and the detections within 2.3°.
