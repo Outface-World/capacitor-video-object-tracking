@@ -319,21 +319,24 @@ the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centr
   side of a subject, and the middle of its box lies off the subject's.
 - **Merging.** Views overlap, so a subject is seen more than once, whole or cut by a view's edge
   (a box within 2 px of it), and the model can name it a chair from one angle and a bench from
-  another. Two boxes are compared in a view pointed between them. The decoder has already settled
-  each pair of boxes in one view: one subject past an intersection over union of 0.7, or 0.45 for
-  one label. A pair in one view that it kept apart are two subjects, and nothing joins them.
+  another. The decoder has already settled each pair of boxes in one view, in that view's pixels:
+  one subject past an intersection over union of 0.7, or 0.45 for one label. A pair in one view
+  that it kept apart are two subjects, and nothing joins them. Boxes from two views are compared
+  in a view pointed between them, where they are alike when more of the smaller lies inside the
+  larger than 0.7, or 0.4 where a view's edge cuts one (a piece's box near a view's edge holds
+  background, so it may be the larger), and the smaller is more than a tenth of the larger.
   Detections are taken whole ones first, then nearest their view's middle, in two stages. First
-  each joins the group it overlaps best by the decoder's rule, or as a piece of one label: from
-  two views, one cut by its view's edge, more than 0.4 of the smaller box inside the larger, the
-  smaller more than a tenth of the larger. A piece's box near a view's edge holds background, so
-  it may be the larger. Then two groups join, the best pair first, where no view holds a member of
-  each and a pair from two views overlaps past 0.45 or is a piece, whatever the labels. A bag on a
-  person, a rider on a horse or a child before an adult is seen by one view as two, so stays two;
-  a box a tenth of another's size is never its piece. Each group stands as its first, whole and
-  nearest its view's middle, with the label and confidence of its most confident. Then the most
-  confident first, and `maxResults` of them. A `labels` filter drops other labels before the
-  merge. Two subjects of two labels overlapping by half, each seen by a different single view,
-  look like one subject named twice, and are joined.
+  each joins the group it overlaps best by the decoder's rule in one view, or of its own label
+  from another view: past 0.45, or the same share inside without the size floor, since a view far
+  from its axis turns and stretches a subject. Then two groups join, the best pair first, where no
+  view holds a member of each and a pair from two views overlaps past 0.45 or is alike, whatever
+  the labels. A bag on a person, a rider on a horse or a child before an adult is seen by one view
+  as two, so stays two; a box a tenth of another's size is never the same subject. Each group
+  stands as its first, whole and nearest its view's middle, with the label and confidence of its
+  most confident. Then the most confident first, and `maxResults` of them. A `labels` filter drops
+  other labels before the merge. Two subjects overlapping by half that no one view returns as two,
+  each seen by a different view or every view that sees both returning one, look like one subject
+  named twice, and are joined.
 - **Refusals.** A video whose frame as displayed is not twice as wide as high, within 1 %, is
   refused as `not-equirectangular` before a frame is decoded. Nothing checks that it is stitched.
 
@@ -341,7 +344,8 @@ the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centr
 platforms check. `SphereTrackTest`, `SphereTest` and `SphereDetectTest` (JUnit, generated frames and
 a stand-in model), and `SphereTests` and `SphereDetectTests` (XCTest, the clips, a generated path
 near the point overhead in `SphereScene.swift`, and the same stand-in model) hold the rest. The merge's
-cases are named by case in both, M1 to M17.
+cases are named by case in both, M1 to M17, and a sweep runs M1, M2, M7, M9 and M12 at every 5° of
+the sphere.
 
 ## Requests
 

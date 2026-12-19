@@ -131,8 +131,27 @@ public class SphereDetectTest {
                     )
                 );
             }
-            return out;
+            return decoded(out);
         };
+    }
+
+    /** {@code found}, the surest first, less any box the decoder would drop in one view: past 0.7 of a kept one, or 0.45 of one of its label. */
+    private static List<YoloxDecoder.Detection> decoded(List<YoloxDecoder.Detection> found) {
+        List<YoloxDecoder.Detection> order = new ArrayList<>(found);
+        order.sort((a, b) -> Float.compare(b.confidence, a.confidence));
+        List<YoloxDecoder.Detection> kept = new ArrayList<>();
+        for (YoloxDecoder.Detection d : order) {
+            boolean dropped = false;
+            for (YoloxDecoder.Detection k : kept) {
+                double w = Math.min(d.x + d.width, k.x + k.width) - Math.max(d.x, k.x);
+                double h = Math.min(d.y + d.height, k.y + k.height) - Math.max(d.y, k.y);
+                double both = w > 0 && h > 0 ? w * h : 0;
+                double iou = both / (d.width * d.height + k.width * k.height - both);
+                if (iou > YoloxDecoder.ANY_LABEL_IOU || (d.label.equals(k.label) && iou > YoloxDecoder.SAME_LABEL_IOU)) dropped = true;
+            }
+            if (!dropped) kept.add(d);
+        }
+        return kept;
     }
 
     private static List<SphereDetect.Found> detect(int maxResults, Card... cards) throws Exception {
@@ -362,6 +381,38 @@ public class SphereDetectTest {
         assertEquals(0.7f, found.get(1).confidence, 1e-6);
     }
 
+    @Test
+    public void rowsM1M2M7M9M12AtEveryFiveDegrees() throws Exception {
+        List<String> bad = new ArrayList<>();
+        for (double yaw = 0; yaw <= 180; yaw += 5) {
+            for (double pitch = -85; pitch <= 85; pitch += 5) {
+                String at = yaw + "," + pitch;
+                if (detect(100, card(yaw, pitch, 2, 2, "handbag", 0.8f)).size() != 1) bad.add("M1 small " + at);
+                if (detect(100, card(yaw, pitch, 6, 14, "person", 0.8f)).size() != 1) bad.add("M1 tall " + at);
+                Card named = new Card(card(yaw, pitch, 6, 14, "chair", 0.6f).corners, "chair", 0.6f, "bench", 0.8f);
+                if (detect(100, named).size() != 1) bad.add("M7 " + at);
+                Card namedSmall = new Card(card(yaw, pitch, 2, 2, "chair", 0.6f).corners, "chair", 0.6f, "bench", 0.8f);
+                if (detect(100, namedSmall).size() != 1) bad.add("M7 small " + at);
+                Card[] nested = { card(yaw, pitch, 8, 15, "person", 0.7f), card(yaw, pitch + 4, 2, 2, "handbag", 0.8f) };
+                if (!labels(detect(100, nested)).equals(List.of("handbag", "person"))) bad.add("M9 " + at);
+                Card[] rider = { card(yaw, pitch, 10, 8, "horse", 0.8f), card(yaw, pitch + 3, 8, 9, "person", 0.7f) };
+                List<String> want = oneViewReturnsBoth(rider) ? List.of("horse", "person") : List.of("horse");
+                if (!labels(detect(100, rider)).equals(want)) bad.add("M12 " + at + " want " + want);
+            }
+        }
+        assertEquals(List.of(), bad);
+    }
+
+    /** Whether the fake model returns every one of {@code cards} in some one view. */
+    private static boolean oneViewReturnsBoth(Card... cards) throws Exception {
+        List<Sphere.View> views = SphereDetect.views(INPUT, INPUT);
+        SphereDetect.Model model = seeing(views, cards);
+        for (Sphere.View view : views) {
+            if (model.run(view).size() == cards.length) return true;
+        }
+        return false;
+    }
+
     /** {@link #card(double, double, String, float)}, named {@code labelFromAbove} by views above the horizon. */
     private static Card card(double yaw, double pitch, String label, float confidence, String labelFromAbove, float confidenceFromAbove) {
         Card plain = card(yaw, pitch, label, confidence);
@@ -380,7 +431,8 @@ public class SphereDetectTest {
             c,
             new double[][] { c },
             new double[] { 0.999999, 0.4, 0.1, 0.2 },
-            30
+            30,
+            new double[] { 0.4, 0.4, 0.2, 0.2 }
         );
         JSONObject box = f.json().getJSONObject("box");
         assertEquals(0, box.getDouble("x"), 0);

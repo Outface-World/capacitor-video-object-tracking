@@ -17,7 +17,7 @@ final class SphereDetectTests: XCTestCase {
     /// A model that sees each card whose corners are all ahead of the view and a third of whose box is in it.
     private static func seeing(_ cards: [(corners: [Direction], label: String, confidence: Float)]) -> (Sphere.View) -> [Detection] {
         { view in
-            cards.compactMap { card -> Detection? in
+            decoded(cards.compactMap { card -> Detection? in
                 var points: [(x: Double, y: Double)] = []
                 for corner in card.corners {
                     guard let at = view.project(corner) else { return nil }
@@ -32,8 +32,24 @@ final class SphereDetectTests: XCTestCase {
                 return Detection(label: card.label, confidence: card.confidence * Float(shown), x: Float(l / Double(view.width)),
                                  y: Float(t / Double(view.height)), width: Float((r - l) / Double(view.width)),
                                  height: Float((b - t) / Double(view.height)))
-            }
+            })
         }
+    }
+
+    /// `found`, the surest first, less any box the decoder would drop in one view: past 0.7 of a kept one, or 0.45 of one of its label.
+    private static func decoded(_ found: [Detection]) -> [Detection] {
+        var kept: [Detection] = []
+        for d in found.sorted(by: { $0.confidence > $1.confidence }) {
+            let dropped = kept.contains { k in
+                let w = min(d.x + d.width, k.x + k.width) - max(d.x, k.x)
+                let h = min(d.y + d.height, k.y + k.height) - max(d.y, k.y)
+                let both = w > 0 && h > 0 ? w * h : 0
+                let iou = both / (d.width * d.height + k.width * k.height - both)
+                return iou > YoloxDecoder.anyLabelIoU || (d.label == k.label && iou > YoloxDecoder.sameLabelIoU)
+            }
+            if !dropped { kept.append(d) }
+        }
+        return kept
     }
 
     private static func detect(_ maxResults: Int, _ cards: [(corners: [Direction], label: String, confidence: Float)]) -> [SphereDetect.Found] {
@@ -133,12 +149,39 @@ final class SphereDetectTests: XCTestCase {
         let views = SphereDetect.views(width: 416, height: 416)
         return SphereDetect.detect(views, maxResults: 100) { view in
             let index = views.firstIndex { $0.forward == view.forward }!
-            return cards.flatMap { card -> [Detection] in
+            return decoded(cards.flatMap { card -> [Detection] in
                 guard card.seenBy?.contains(index) ?? true else { return [] }
                 let named = card.other.map { $0.views.contains(index) } ?? false
                 return Self.seeing([(card.corners, named ? card.other!.label : card.label, named ? card.other!.confidence : card.confidence)])(view)
+            })
+        }
+    }
+
+    /// Whether the model returns every one of `cards` in some one view.
+    private static func oneViewReturnsAll(_ cards: [Card]) -> Bool {
+        let model = seeing(cards.map { ($0.corners, $0.label, $0.confidence) })
+        return SphereDetect.views(width: 416, height: 416).contains { model($0).count == cards.count }
+    }
+
+    func testRowsM1M2M7M9M12AtEveryFiveDegrees() {
+        var bad: [String] = []
+        for yaw in stride(from: 0.0, through: 180, by: 5) {
+            for pitch in stride(from: -85.0, through: 85, by: 5) {
+                let at = "\(yaw),\(pitch)"
+                if Self.found([Card(yaw, pitch, 2, 2, "handbag", 0.8)]).count != 1 { bad.append("M1 small \(at)") }
+                if Self.found([Card(yaw, pitch, 6, 14, "person", 0.8)]).count != 1 { bad.append("M1 tall \(at)") }
+                let named = Card(yaw, pitch, 6, 14, "chair", 0.6).named("bench", 0.8, by: 6, 7, 8, 9)
+                if Self.found([named]).count != 1 { bad.append("M7 \(at)") }
+                let namedSmall = Card(yaw, pitch, 2, 2, "chair", 0.6).named("bench", 0.8, by: 6, 7, 8, 9)
+                if Self.found([namedSmall]).count != 1 { bad.append("M7 small \(at)") }
+                let nested = [Card(yaw, pitch, 8, 15, "person", 0.7), Card(yaw, pitch + 4, 2, 2, "handbag", 0.8)]
+                if Self.labels(nested) != ["handbag", "person"] { bad.append("M9 \(at)") }
+                let rider = [Card(yaw, pitch, 10, 8, "horse", 0.8), Card(yaw, pitch + 3, 8, 9, "person", 0.7)]
+                let want = Self.oneViewReturnsAll(rider) ? ["horse", "person"] : ["horse"]
+                if Self.labels(rider) != want { bad.append("M12 \(at) want \(want)") }
             }
         }
+        XCTAssertEqual(bad, [])
     }
 
     private static func labels(_ cards: [Card]) -> [String] {
@@ -215,7 +258,7 @@ final class SphereDetectTests: XCTestCase {
     func testABoxWhoseLeftEdgeRoundsToTheRightEdgeStartsAtTheLeft() throws {
         let c = Sphere.direction(yaw: 0, pitch: 0)
         let json = SphereDetect.Found(label: "chair", confidence: 0.5, view: 0, whole: true, offAxis: 0, centre: c, outline: [c],
-                                      box: [0.999999, 0.4, 0.1, 0.2], fieldOfView: 30).json
+                                      box: [0.999999, 0.4, 0.1, 0.2], fieldOfView: 30, inView: [0.4, 0.4, 0.2, 0.2]).json
         let box = try XCTUnwrap(json["box"] as? [String: Double])
         XCTAssertEqual(box["x"], 0)
         XCTAssertEqual(box["width"]!, 0.1, accuracy: 1e-9)

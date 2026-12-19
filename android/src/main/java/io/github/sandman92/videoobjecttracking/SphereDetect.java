@@ -44,14 +44,18 @@ final class SphereDetect {
     static final double SAME_LABEL_IOU = YoloxDecoder.SAME_LABEL_IOU;
     static final double ANY_LABEL_IOU = YoloxDecoder.ANY_LABEL_IOU;
     /**
-     * A box cut by its view's edge and a box from another view are one subject when this much of
-     * the smaller lies in the larger: the box round a piece near a view's edge, where the view
-     * stretches most, holds background the subject's box does not, so either may be the larger.
+     * Two boxes of one label from two views are one subject when this much of the smaller lies in
+     * the larger: a view sees a subject far from its middle turned and stretched, so its box grows.
+     */
+    static final double SAME_LABEL_INSIDE = 0.7;
+    /**
+     * Or this much, where a view's edge cuts one of them: the box round a piece near a view's edge,
+     * where the view stretches most, holds background the subject's box does not.
      */
     static final double CUT_INSIDE = 0.4;
     /**
-     * Where one of two boxes from two views is cut, they are one subject only if the smaller is more
-     * than this share of the larger: a box far smaller is a subject inside the other (a bag on a person).
+     * Two boxes of different labels are one subject by {@link #SAME_LABEL_INSIDE} or {@link #CUT_INSIDE}
+     * only if the smaller is more than this share of the larger: a far smaller one is a subject inside the other.
      */
     static final double PIECE_SIZE = 0.1;
 
@@ -72,6 +76,8 @@ final class SphereDetect {
         /** {@code [x, y, width, height]} as fractions of the frame, {@link Sphere#frameBox}'s. */
         final double[] box;
         final double fieldOfView;
+        /** {@code [x, y, width, height]} as fractions of the view it was seen in, as the decoder gave it. */
+        final double[] inView;
 
         Found(
             String label,
@@ -82,7 +88,8 @@ final class SphereDetect {
             double[] centre,
             double[][] outline,
             double[] box,
-            double fieldOfView
+            double fieldOfView,
+            double[] inView
         ) {
             this.label = label;
             this.confidence = confidence;
@@ -93,11 +100,12 @@ final class SphereDetect {
             this.outline = outline;
             this.box = box;
             this.fieldOfView = fieldOfView;
+            this.inView = inView;
         }
 
         /** The same, named {@code label} with {@code confidence}. */
         Found named(String label, float confidence) {
-            return new Found(label, confidence, view, whole, offAxis, centre, outline, box, fieldOfView);
+            return new Found(label, confidence, view, whole, offAxis, centre, outline, box, fieldOfView, inView);
         }
 
         /**
@@ -187,7 +195,8 @@ final class SphereDetect {
             centre,
             outline,
             Sphere.frameBox(view, cx, cy, w, h),
-            Sphere.boxFieldOfView(centre, view, cx, cy, w, h)
+            Sphere.boxFieldOfView(centre, view, cx, cy, w, h),
+            new double[] { d.x, d.y, d.width, d.height }
         );
     }
 
@@ -228,7 +237,7 @@ final class SphereDetect {
         return pairs;
     }
 
-    /** The first stage: each detection, in order, joins the group it overlaps best by the decoder's rule or as a piece of one label. */
+    /** The first stage: each detection, in order, joins the group it overlaps best by the decoder's rule or of its own label. */
     private static List<List<Integer>> oneLabelGroups(Pair[][] pairs) {
         List<List<Integer>> groups = new ArrayList<>();
         for (int i = 0; i < pairs.length; i++) {
@@ -275,39 +284,43 @@ final class SphereDetect {
     private static final class Pair {
 
         final double iou;
-        /** Whether they are one subject by the decoder's rule. */
-        final boolean decoded;
         /** Whether one view holds both as two subjects: they are never one. */
         final boolean apart;
-        /** Whether, from two views, one is cut by its view's edge and they are one subject by {@link #CUT_INSIDE} and {@link #PIECE_SIZE}. */
-        final boolean piece;
-        final boolean sameLabel;
+        /** Whether they are one subject in the first stage: by the decoder's rule in one view, or of one label from two views. */
+        final boolean oneLabel;
+        /** Whether they are one subject in the second stage, whatever their labels: from two views, past {@link #SAME_LABEL_IOU}, or one inside the other and alike in size. */
+        final boolean anyLabel;
 
-        Pair(double iou, boolean decoded, boolean apart, boolean piece, boolean sameLabel) {
+        Pair(double iou, boolean apart, boolean oneLabel, boolean anyLabel) {
             this.iou = iou;
-            this.decoded = decoded;
             this.apart = apart;
-            this.piece = piece;
-            this.sameLabel = sameLabel;
+            this.oneLabel = oneLabel;
+            this.anyLabel = anyLabel;
         }
     }
 
     private static Pair pair(Found a, Found b) {
-        boolean sameLabel = a.label.equals(b.label);
-        boolean oneView = a.view == b.view;
+        if (a.view == b.view) {
+            // The decoder's own measure, in the view's pixels: a view between the two would differ from it.
+            double iou = iouInView(a.inView, b.inView);
+            boolean decoded = iou > ANY_LABEL_IOU || (a.label.equals(b.label) && iou > SAME_LABEL_IOU);
+            return new Pair(iou, !decoded, decoded, decoded);
+        }
         double[] o = overlap(a, b);
-        if (o == null) return new Pair(0, false, oneView, false, sameLabel);
+        if (o == null) return new Pair(0, false, false, false);
         double iou = o[0] / (o[1] + o[2] - o[0]);
-        boolean decoded = iou > ANY_LABEL_IOU || (sameLabel && iou > SAME_LABEL_IOU);
+        boolean sameLabel = a.label.equals(b.label);
+        boolean whole = a.whole && b.whole;
         double smaller = Math.min(o[1], o[2]);
-        boolean piece = !oneView && !(a.whole && b.whole) && o[0] > CUT_INSIDE * smaller && smaller > PIECE_SIZE * Math.max(o[1], o[2]);
-        return new Pair(iou, decoded, oneView && !decoded, piece, sameLabel);
+        boolean inside = o[0] > (whole ? SAME_LABEL_INSIDE : CUT_INSIDE) * smaller;
+        boolean alike = inside && smaller > PIECE_SIZE * Math.max(o[1], o[2]);
+        boolean joined = iou > SAME_LABEL_IOU || alike;
+        return new Pair(iou, false, sameLabel && (joined || inside), joined);
     }
 
     /**
-     * The best IoU of a pair that joins groups {@code g} and {@code h}, or -1 where none does or one
-     * view holds a member of each as two subjects. With {@code oneLabel} a pair joins by the
-     * decoder's rule or as a piece of one label; without, past {@link #SAME_LABEL_IOU} or as a piece.
+     * The best IoU of a pair that joins groups {@code g} and {@code h} in the first stage
+     * ({@code oneLabel}) or the second, or -1 where none does or one view holds a member of each as two subjects.
      */
     private static double joins(Pair[][] pairs, List<Integer> g, List<Integer> h, boolean oneLabel) {
         double best = -1;
@@ -315,11 +328,17 @@ final class SphereDetect {
             for (int j : h) {
                 Pair p = pairs[i][j];
                 if (p.apart) return -1;
-                boolean join = oneLabel ? p.decoded || (p.sameLabel && p.piece) : p.iou > SAME_LABEL_IOU || p.piece;
-                if (join) best = Math.max(best, p.iou);
+                if (oneLabel ? p.oneLabel : p.anyLabel) best = Math.max(best, p.iou);
             }
         }
         return best;
+    }
+
+    private static double iouInView(double[] a, double[] b) {
+        double w = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
+        double h = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
+        if (w <= 0 || h <= 0) return 0;
+        return (w * h) / (a[2] * a[3] + b[2] * b[3] - w * h);
     }
 
     /**
