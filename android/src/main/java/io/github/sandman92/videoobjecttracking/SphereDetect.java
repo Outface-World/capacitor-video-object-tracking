@@ -179,10 +179,9 @@ final class SphereDetect {
     }
 
     /**
-     * Each subject once. Of the detections that are one subject, the one a view holds whole and
-     * nearest its middle, where the view stretches it least, stands for it, with the highest
-     * confidence among them. A detection is one subject with any before it in that order. Then
-     * the most confident first, at most {@code maxResults}.
+     * Each subject once: whole detections first, then nearest their view's middle, each joining the
+     * first earlier one it matches; the first of a group stands for it with the group's highest
+     * confidence. How-it-works → "Merging".
      */
     static List<Found> merge(List<Found> all, int maxResults) {
         List<Found> order = new ArrayList<>(all);

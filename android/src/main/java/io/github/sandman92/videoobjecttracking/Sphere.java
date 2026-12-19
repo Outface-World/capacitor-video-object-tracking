@@ -70,10 +70,8 @@ final class Sphere {
     }
 
     /**
-     * A flat (perspective) view of the sphere, as a camera at its centre sees it: {@code width ×
-     * height} pixels, its centre pointed along {@code forward}, its top along {@code up}.
-     * Coordinates are pixel centres, as the tracker's are: the view's middle is at
-     * {@code ((width - 1) / 2, (height - 1) / 2)}.
+     * A perspective view of the sphere from its centre, pointed along {@code forward}, its top along
+     * {@code up}. Coordinates are pixel centres: the middle is {@code ((width - 1) / 2, (height - 1) / 2)}.
      */
     static final class View {
 
@@ -243,12 +241,9 @@ final class Sphere {
     static final double WHOLE_WIDTH = 1 - 1e-6;
 
     /**
-     * The part of the sphere covered by the box {@code (x, y, width, height)} of the frame, as
-     * fractions; {@code x + width} may pass 1, across the right edge onto the left. Its middle is
-     * the box's own middle, yaw and pitch halfway across: the mean of its area lies nearer the
-     * horizon than the subject drawn round. A box as wide as the frame has no middle yaw: its
-     * middle is the mean of its directions, each weighted by the area it stands for, which is the
-     * point overhead or underfoot for a box that reaches the top or the bottom.
+     * The part of the sphere under a box of the frame, as fractions; {@code x + width} may pass 1.
+     * Its middle is the box's middle, not the mean of its area, which lies nearer the horizon than
+     * the subject; a full-width box has no middle yaw and takes the mean. How-it-works → "The start box".
      */
     static Region region(double x, double y, double width, double height) {
         int n = AREA_SAMPLES;
@@ -302,11 +297,9 @@ final class Sphere {
     }
 
     /**
-     * The box in {@code view} that stands for {@code region}, {@code [left, top, width, height]}
-     * in pixel centres, held to the view: the box round the region's middle with the same spread
-     * as the region's area seen in the view. A box of the frame near a pole covers far more than
-     * the box round its subject; the box round its outline would be mostly background. Null
-     * where the region reaches behind the view's side.
+     * {@code region} in {@code view}: round its middle with its area's spread, not round its outline,
+     * which near a pole is mostly background. {@code [left, top, width, height]} in pixel centres,
+     * held to the view; null where the region reaches behind the view's side.
      */
     static float[] viewBox(View view, Region region) {
         double[] at = new double[2];
@@ -354,10 +347,8 @@ final class Sphere {
     static final int MIDDLE_TURNS = 4;
 
     /**
-     * The middle of a box of a view, given its outline: the direction at the middle of the box
-     * round the outline in a view pointed there, found by pointing a view at the middle and
-     * again. Far from a view's axis the view stretches the far side of a subject, so the box's
-     * own middle lies off the subject's; seen straight on it does not.
+     * The middle of a box's outline seen straight on, by pointing a view at its middle and again:
+     * far from a view's axis the far side of a subject is stretched, so the box's middle lies off it.
      */
     static double[] middle(double[][] outline, double[] start) {
         double[] centre = start;
@@ -381,10 +372,8 @@ final class Sphere {
     }
 
     /**
-     * The box of the frame round the box of {@code view} with centre {@code (cx, cy)} and size
-     * {@code w × h}: {@code [x, y, width, height]} as fractions, {@code x} from 0 to below 1 and
-     * {@code x + width} past 1 where it lies across the edges. Where it covers the point straight
-     * overhead or underfoot it is as wide as the frame and reaches the top or the bottom.
+     * The box of the frame round a box of {@code view}, as fractions: {@code x + width} past 1
+     * across the edges, and the full width reaching the top or bottom over a pole.
      */
     static double[] frameBox(View view, double cx, double cy, double w, double h) {
         double[][] outline = outline(view, cx, cy, w, h);

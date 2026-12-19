@@ -93,10 +93,9 @@ enum SphereDetect {
                      box: Sphere.frameBox(view, cx, cy, w, h), fieldOfView: Sphere.boxFieldOfView(centre, view, cx, cy, w, h))
     }
 
-    /// Each subject once. Of the detections that are one subject, the one a view holds whole and
-    /// nearest its middle, where the view stretches it least, stands for it, with the highest
-    /// confidence among them. A detection is one subject with any before it in that order. Then
-    /// the most confident first, at most `maxResults`.
+    /// Each subject once: whole detections first, then nearest their view's middle, each joining the
+    /// first earlier one it matches; the first of a group stands for it with the group's highest
+    /// confidence. How-it-works → "Merging".
     static func merge(_ all: [Found], maxResults: Int) -> [Found] {
         let order = all.enumerated().sorted { a, b in
             if a.element.whole != b.element.whole { return a.element.whole }

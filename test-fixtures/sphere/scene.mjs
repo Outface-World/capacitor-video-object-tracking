@@ -229,11 +229,8 @@ export function cardBox(k) {
 }
 
 /**
- * The paths the test clips follow, each `frames` long: the card's centre and up vector at a
- * frame. Along a latitude the card stands upright (up towards the point overhead); over a pole
- * it moves along a meridian with its up vector carried along, so it stands upright in the
- * plugin's top view straight overhead (its top towards yaw 180°) and in its bottom view straight
- * underfoot (its top towards yaw 0°).
+ * The paths of the test clips: the card's centre and up vector at `t` from 0 to 1. Along a latitude
+ * it stands upright; over a pole its up vector is carried along the meridian (SOURCE.md).
  */
 export const PATHS = {
   // Along the horizon from yaw 150° to -150°, across the right edge onto the left.

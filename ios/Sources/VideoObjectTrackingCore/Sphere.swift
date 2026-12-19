@@ -68,9 +68,8 @@ enum Sphere {
         v * cos + cross(k, v) * sin + k * (dot(k, v) * (1 - cos))
     }
 
-    /// A flat (perspective) view of the sphere, as a camera at its centre sees it: `width` ×
-    /// `height` pixels, its centre pointed along `forward`, its top along `up`. Coordinates are
-    /// pixel centres, as the tracker's are: the view's middle is at `((width - 1) / 2, (height - 1) / 2)`.
+    /// A perspective view of the sphere from its centre, pointed along `forward`, its top along
+    /// `up`. Coordinates are pixel centres: the middle is `((width - 1) / 2, (height - 1) / 2)`.
     struct View {
         let width: Int
         let height: Int
@@ -197,12 +196,9 @@ enum Sphere {
         }
     }
 
-    /// The part of the sphere covered by the box `(x, y, width, height)` of the frame, as
-    /// fractions; `x + width` may pass 1, across the right edge onto the left. Its middle is the
-    /// box's own middle, yaw and pitch halfway across: the mean of its area lies nearer the
-    /// horizon than the subject drawn round. A box as wide as the frame has no middle yaw: its
-    /// middle is the mean of its directions, each weighted by the area it stands for, which is the
-    /// point overhead or underfoot for a box that reaches the top or the bottom.
+    /// The part of the sphere under a box of the frame, as fractions; `x + width` may pass 1.
+    /// Its middle is the box's middle, not the mean of its area, which lies nearer the horizon than
+    /// the subject; a full-width box has no middle yaw and takes the mean. How-it-works → "The start box".
     static func region(x: Double, y: Double, width: Double, height: Double) -> Region {
         let n = areaSamples
         var area: [Direction] = []
@@ -244,11 +240,9 @@ enum Sphere {
         return Region(centre: unit(sum) ?? outline[0], outline: outline, area: outline, weight: weight)
     }
 
-    /// The box in `view` that stands for `region`, `(left, top, width, height)` in pixel centres,
-    /// held to the view: the box round the region's middle with the same spread as the region's
-    /// area seen in the view. A box of the frame near a pole covers far more than the box round its
-    /// subject; the box round its outline would be mostly background. Nil where the region
-    /// reaches behind the view's side.
+    /// `region` in `view`: round its middle with its area's spread, not round its outline, which
+    /// near a pole is mostly background. `[left, top, width, height]` in pixel centres, held to the
+    /// view; nil where the region reaches behind the view's side.
     static func viewBox(_ view: View, _ region: Region) -> [Float]? {
         for d in region.outline where view.project(d) == nil { return nil }
         var mx = 0.0, my = 0.0, mxx = 0.0, myy = 0.0
@@ -286,10 +280,8 @@ enum Sphere {
         return out
     }
 
-    /// The middle of a box of a view, given its outline: the direction at the middle of the box
-    /// round the outline in a view pointed there, found by pointing a view at the middle and
-    /// again. Far from a view's axis the view stretches the far side of a subject, so the box's
-    /// own middle lies off the subject's; seen straight on it does not.
+    /// The middle of a box's outline seen straight on, by pointing a view at its middle and again:
+    /// far from a view's axis the far side of a subject is stretched, so the box's middle lies off it.
     static func middle(_ outline: [Direction], from start: Direction) -> Direction {
         var centre = start
         for _ in 0..<middleTurns {
@@ -307,10 +299,8 @@ enum Sphere {
         return centre
     }
 
-    /// The box of the frame round the box of `view` with centre `(cx, cy)` and size `w × h`:
-    /// `[x, y, width, height]` as fractions, `x` from 0 to below 1 and `x + width` past 1 where it
-    /// lies across the edges. Where it covers the point straight overhead or underfoot it is as
-    /// wide as the frame and reaches the top or the bottom.
+    /// The box of the frame round a box of `view`, as fractions: `x + width` past 1 across the
+    /// edges, and the full width reaching the top or bottom over a pole.
     static func frameBox(_ view: View, _ cx: Double, _ cy: Double, _ w: Double, _ h: Double) -> [Double] {
         let outline = outline(view, cx, cy, w, h)
         var low = 90.0, high = -90.0
