@@ -145,12 +145,12 @@ How long one track took over 30 s of the example app's generated 1080p clip (192
 | Android phone | not measured | not measured |
 | iPhone | not measured | not measured |
 
-How long `detect()` took on one frame of a 1080p clip (the example app's object clip, 1920 × 1080), and the `benchmark()` median, with the test model. Measured in the example app.
+How long `detect()` took on one frame of a 1080p clip (the example app's object clip, 1920 × 1080, at 1 s, straight after **Benchmark**), and the `benchmark()` median, with the test model. Measured in the example app. The emulator and the simulator ran the model on the CPU.
 
 | Device | `detect()` | `benchmark()` |
 |---|---|---|
-| Android emulator: Android 16 (API 36), arm64, on an Apple M6 Mac; debug build | not measured | not measured |
-| iOS simulator: iPhone 18 Pro, iOS 27.0, on the same Mac | not measured | not measured |
+| Android emulator: Android 16 (API 36), arm64, on an Apple M6 Mac; debug build | 134 ms | 14.4 ms |
+| iOS simulator: iPhone 18 Pro, iOS 27.0, on the same Mac; debug build | 212 ms | 14.3 ms |
 | Android phone | not measured | not measured |
 | iPhone | not measured | not measured |
 
