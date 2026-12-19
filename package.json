@@ -59,7 +59,8 @@
     "models:fetch": "python3 tools/models.py fetch",
     "models:convert": "python3 tools/models.py convert",
     "models:check": "python3 tools/models.py check",
-    "fixtures:object": "node test-fixtures/object/make-clips.mjs"
+    "fixtures:object": "node test-fixtures/object/make-clips.mjs",
+    "fixtures:cover": "node test-fixtures/object/make-cover-clips.mjs"
   },
   "devDependencies": {
     "@capacitor/android": "^8.0.0",
