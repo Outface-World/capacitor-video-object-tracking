@@ -16,6 +16,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -75,18 +76,6 @@ final class TrackJobs {
      */
     String add(TrackRequest request, String process) throws Exception {
         String id = UUID.randomUUID().toString();
-        JSONObject find = null;
-        if (request.findAgainModelId != null) {
-            if (!Models.hold(id, request.findAgainModelId)) {
-                throw new TrackRequest.Refusal("unknown-model", "No model " + request.findAgainModelId + " is loaded");
-            }
-            find = new JSONObject()
-                .put("modelId", request.findAgainModelId)
-                .put("model", Models.heldBy(id).request.options)
-                .putOpt("label", request.label)
-                .put("threshold", (double) request.threshold);
-            if (request.maxGapUs != Long.MAX_VALUE) find.put("maxGapUs", request.maxGapUs);
-        }
         OneTimeWorkRequest job = new OneTimeWorkRequest.Builder(TrackWorker.class)
             .addTag(CHAIN)
             .addTag(JOB_TAG + id)
@@ -107,6 +96,23 @@ final class TrackJobs {
                     .build()
             )
             .build();
+        JSONObject find = null;
+        if (request.findAgainModelId != null) {
+            if (!Models.hold(id, request.findAgainModelId)) {
+                throw new TrackRequest.Refusal("unknown-model", "No model " + request.findAgainModelId + " is loaded");
+            }
+            try {
+                find = new JSONObject()
+                    .put("modelId", request.findAgainModelId)
+                    .put("model", Models.heldBy(id).request.options)
+                    .putOpt("label", request.label)
+                    .put("threshold", (double) request.threshold);
+                if (request.maxGapUs != Long.MAX_VALUE) find.put("maxGapUs", request.maxGapUs);
+            } catch (JSONException | RuntimeException unrecorded) {
+                Models.release(id);
+                throw unrecorded;
+            }
+        }
         // Held until `queued` is sent: the worker's `running` waits for it.
         synchronized (TrackEvents.ORDER) {
             try {

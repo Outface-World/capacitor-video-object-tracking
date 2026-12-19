@@ -107,16 +107,23 @@ final class Models {
 
     /**
      * {@code unloadModel()}: take the model out of the list, so no call made from now on finds
-     * it, and run {@code afterCalls} once the calls already made on it have run. The model is
-     * closed then, or when the last track that holds it gives it up. Null for an id not listed.
+     * it, and run {@code afterCalls} once the calls already made on it have run: after the close
+     * where no track holds it, or before it where the last track to give it up closes it. Null for
+     * an id not listed.
      */
     static Loaded unload(String id, Runnable afterCalls) {
         synchronized (HOLDS) {
             Loaded model = id == null ? null : LOADED.remove(id);
             if (model == null) return null;
             model.unloaded = true;
+            if (model.holds > 0) {
+                model.thread.execute(afterCalls);
+                return model;
+            }
+            // Closed before the caller hears, so unloadModel() resolves with the model gone.
+            model.thread.execute(model.runner::close);
             model.thread.execute(afterCalls);
-            if (model.holds == 0) close(model);
+            model.thread.shutdown();
             return model;
         }
     }
