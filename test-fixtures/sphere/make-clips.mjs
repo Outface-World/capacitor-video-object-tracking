@@ -11,10 +11,12 @@
 // Beside each, <name>.json gives the card's true direction (yaw and pitch, degrees), its true
 // size as an angle and its box as fractions of the frame, in every frame.
 //
-// `npm run fixtures:sphere -- --measure` makes measure.mp4 instead, which no commit holds: 30 s of
-// 5760 × 2880 HEVC, the card going round a meridian once every 12 s, for the README's
-// measurements.
+// `npm run fixtures:sphere -- --measure [file]` makes a clip for the README's measurements instead:
+// 30 s of 5760 × 2880 HEVC, the card going round a meridian once every 12 s. It is written to
+// equirectangular-5.7k.mp4 in the system's temporary folder unless a file is named, so no commit
+// and no test app holds it.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -64,13 +66,12 @@ function clips() {
   }
 }
 
-function measure() {
+function measure(file) {
   const width = 1440;
   const height = 720;
   const frames = 30 * FPS;
   const texture = chair(240);
   const ground = backgroundPicture(width, height);
-  const file = path.join(here, 'measure.mp4');
   encode(
     file,
     width,
@@ -88,5 +89,6 @@ function measure() {
   console.log(`wrote ${file}`);
 }
 
-if (process.argv.includes('--measure')) measure();
+const asked = process.argv.indexOf('--measure');
+if (asked >= 0) measure(path.resolve(process.argv[asked + 1] ?? path.join(os.tmpdir(), 'equirectangular-5.7k.mp4')));
 else clips();
