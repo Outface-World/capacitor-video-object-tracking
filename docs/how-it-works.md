@@ -317,15 +317,23 @@ the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centr
   overhead and underfoot is 30° from the middle of four. A detection's direction is the middle of
   its box seen straight on (`Sphere.middle`): far from a view's axis the view stretches the far
   side of a subject, and the middle of its box lies off the subject's.
-- **Merging.** Views overlap, so a subject is seen more than once. Detections are taken whole
-  ones first (a box more than 2 px inside its view), then nearest their view's middle, and each
-  joins the first earlier one that is the same subject, kept or not: compared in a view pointed
-  between them, an intersection over union above 0.7, or above 0.45, or the overlap more than 0.7
-  of the smaller box (0.5 when one is cut by its view's edge). Below 0.7 two boxes of one view
-  must share a label, as on flat video, but boxes from two views need not: the model can name one
-  subject a chair from one angle and a bench from another. The first of each group stands for it,
-  with the label and confidence of the group's most confident. Then the most confident first, and
-  `maxResults` of them. A `labels` filter drops other labels before the merge.
+- **Merging.** Views overlap, so a subject is seen more than once, whole or cut by a view's edge
+  (a box within 2 px of it), and the model can name it a chair from one angle and a bench from
+  another. Two boxes are compared in a view pointed between them. The decoder has already settled
+  each pair of boxes in one view: one subject past an intersection over union of 0.7, or 0.45 for
+  one label. A pair in one view that it kept apart are two subjects, and nothing joins them.
+  Detections are taken whole ones first, then nearest their view's middle, in two stages. First
+  each joins the group it overlaps best by the decoder's rule, or as a piece of one label: from
+  two views, one cut by its view's edge, more than 0.4 of the smaller box inside the larger, the
+  smaller more than a tenth of the larger. A piece's box near a view's edge holds background, so
+  it may be the larger. Then two groups join, the best pair first, where no view holds a member of
+  each and a pair from two views overlaps past 0.45 or is a piece, whatever the labels. A bag on a
+  person, a rider on a horse or a child before an adult is seen by one view as two, so stays two;
+  a box a tenth of another's size is never its piece. Each group stands as its first, whole and
+  nearest its view's middle, with the label and confidence of its most confident. Then the most
+  confident first, and `maxResults` of them. A `labels` filter drops other labels before the
+  merge. Two subjects of two labels overlapping by half, each seen by a different single view,
+  look like one subject named twice, and are joined.
 - **Refusals.** A video whose frame as displayed is not twice as wide as high, within 1 %, is
   refused as `not-equirectangular` before a frame is decoded. Nothing checks that it is stitched.
 

@@ -13,13 +13,15 @@ enum SphereDetect {
                                             (0, 60), (90, 60), (180, 60), (-90, 60), (0, -60), (90, -60), (180, -60), (-90, -60)]
     /// A box nearer a view's edge than this, input pixels, is cut by it: another view may hold all of it.
     static let edgePx = 2.0
-    /// Two boxes overlapping more than `YoloxDecoder.sameLabelIoU`, or where this much of the smaller
-    /// lies in the larger, are one subject if of one label or seen in different views. Two boxes of
-    /// different labels in one view are one only past `YoloxDecoder.anyLabelIoU`, as on flat video.
-    static let sameLabelInside = 0.7
-    /// Or this much, where a view's edge cuts one of them: the box round a cut piece near a view's
-    /// edge, where the view stretches most, holds background the subject's box does not.
-    static let cutInside = 0.5
+    /// A box cut by its view's edge and a box from another view are one subject when this much of
+    /// the smaller lies in the larger: the box round a piece near a view's edge, where the view
+    /// stretches most, holds background the subject's box does not, so either may be the larger.
+    static let cutInside = 0.4
+    /// Where one of two boxes from two views is cut by its view's edge, they are one subject only if
+    /// the smaller is more than this share of the larger: a box far smaller is a subject inside the
+    /// other (a bag on a person), while a piece's box, stretched near its view's edge, is within a
+    /// few times the subject's.
+    static let pieceSize = 0.1
     /// The height an equirectangular frame is decoded at, at most, for the views to be cut from.
     static let frameHeight = 1024
 
@@ -97,29 +99,22 @@ enum SphereDetect {
                      box: Sphere.frameBox(view, cx, cy, w, h), fieldOfView: Sphere.boxFieldOfView(centre, view, cx, cy, w, h))
     }
 
-    /// Each subject once: whole detections first, then nearest their view's middle, each joining the
-    /// first earlier one it matches; the first of a group stands for it, with the label and
-    /// confidence of the group's most confident. How-it-works → "Merging".
+    /// Each subject once, in two stages: boxes of one label grouped, then groups of different
+    /// labels joined where no view holds both. The first of a group, whole and nearest its view's
+    /// middle, stands for it with the label and confidence of its most confident. How-it-works →
+    /// "Merging".
     static func merge(_ all: [Found], maxResults: Int) -> [Found] {
         let order = all.enumerated().sorted { a, b in
             if a.element.whole != b.element.whole { return a.element.whole }
             if a.element.offAxis != b.element.offAxis { return a.element.offAxis < b.element.offAxis }
             return a.offset < b.offset
         }.map(\.element)
-        var group = Array(order.indices)
-        var best = Array(order.indices)
-        var kept: [Int] = []
-        for i in order.indices {
-            // Against the ones dropped too: a piece another view cut off a dropped box is that subject.
-            if let j = order[..<i].indices.first(where: { same(order[i], order[$0]) }) { group[i] = group[j] }
-            if group[i] == i {
-                kept.append(i)
-            } else if order[i].confidence > order[best[group[i]]].confidence {
-                best[group[i]] = i
-            }
-        }
-        let out = kept.map { i -> Found in
-            let f = order[i], named = order[best[i]]
+        let pairs = pairs(order)
+        var groups = oneLabelGroups(pairs)
+        joinGroups(&groups, pairs)
+        let out = groups.map { members -> Found in
+            let f = order[members.reduce(members[0], min)]
+            let named = order[members.reduce(members[0]) { order[$1].confidence > order[$0].confidence ? $1 : $0 }]
             return Found(label: named.label, confidence: named.confidence, view: f.view, whole: f.whole, offAxis: f.offAxis,
                          centre: f.centre, outline: f.outline, box: f.box, fieldOfView: f.fieldOfView)
         }
@@ -129,23 +124,111 @@ enum SphereDetect {
         return Array(sorted.prefix(maxResults))
     }
 
-    /// Whether two detections are one subject: their boxes compared in a view pointed between them.
-    static func same(_ a: Found, _ b: Found) -> Bool {
-        if Sphere.dot(a.centre, b.centre) <= 0 { return false }
-        guard let between = Sphere.unit(a.centre + b.centre) else { return false }
+    /// Every two of `order` compared; nil on the diagonal.
+    private static func pairs(_ order: [Found]) -> [[Pair?]] {
+        var pairs = [[Pair?]](repeating: [Pair?](repeating: nil, count: order.count), count: order.count)
+        for i in order.indices {
+            for j in 0..<i {
+                pairs[i][j] = pair(order[i], order[j])
+                pairs[j][i] = pairs[i][j]
+            }
+        }
+        return pairs
+    }
+
+    /// The first stage: each detection, in order, joins the group it overlaps best by the decoder's rule or as a piece of one label.
+    private static func oneLabelGroups(_ pairs: [[Pair?]]) -> [[Int]] {
+        var groups: [[Int]] = []
+        for i in pairs.indices {
+            var into: Int?
+            var bestIoU = -1.0
+            for (g, members) in groups.enumerated() {
+                let iou = joins(pairs, [i], members, oneLabel: true)
+                if iou > bestIoU {
+                    bestIoU = iou
+                    into = g
+                }
+            }
+            if let into = into { groups[into].append(i) } else { groups.append([i]) }
+        }
+        return groups
+    }
+
+    /// The second stage: two groups join, the best pair first, while any pair can.
+    private static func joinGroups(_ groups: inout [[Int]], _ pairs: [[Pair?]]) {
+        while true {
+            var bestA = -1, bestB = -1, bestIoU = -1.0
+            for a in groups.indices {
+                for b in groups.indices where b > a {
+                    let iou = joins(pairs, groups[a], groups[b], oneLabel: false)
+                    if iou > bestIoU {
+                        bestA = a
+                        bestB = b
+                        bestIoU = iou
+                    }
+                }
+            }
+            if bestA < 0 { return }
+            groups[bestA] += groups.remove(at: bestB)
+        }
+    }
+
+    /// Two detections' boxes compared in a view pointed between them.
+    private struct Pair {
+        let iou: Double
+        /// Whether they are one subject by the decoder's rule.
+        let decoded: Bool
+        /// Whether one view holds both as two subjects: they are never one.
+        let apart: Bool
+        /// Whether, from two views, one is cut by its view's edge and they are one subject by `cutInside` and `pieceSize`.
+        let piece: Bool
+        let sameLabel: Bool
+    }
+
+    private static func pair(_ a: Found, _ b: Found) -> Pair {
+        let sameLabel = a.label == b.label
+        let oneView = a.view == b.view
+        guard let o = overlap(a, b) else { return Pair(iou: 0, decoded: false, apart: oneView, piece: false, sameLabel: sameLabel) }
+        let iou = o.both / (o.areaA + o.areaB - o.both)
+        let decoded = iou > Double(YoloxDecoder.anyLabelIoU) || (sameLabel && iou > Double(YoloxDecoder.sameLabelIoU))
+        let smaller = min(o.areaA, o.areaB)
+        let piece = !oneView && !(a.whole && b.whole) && o.both > cutInside * smaller && smaller > pieceSize * max(o.areaA, o.areaB)
+        return Pair(iou: iou, decoded: decoded, apart: oneView && !decoded, piece: piece, sameLabel: sameLabel)
+    }
+
+    /// The best IoU of a pair that joins groups `g` and `h`, or -1 where none does or one view holds
+    /// a member of each as two subjects. With `oneLabel` a pair joins by the decoder's rule or as a
+    /// piece of one label; without, past `YoloxDecoder.sameLabelIoU` or as a piece.
+    private static func joins(_ pairs: [[Pair?]], _ g: [Int], _ h: [Int], oneLabel: Bool) -> Double {
+        var best = -1.0
+        for i in g {
+            for j in h {
+                guard let p = pairs[i][j] else { continue }
+                if p.apart { return -1 }
+                let join = oneLabel ? p.decoded || (p.sameLabel && p.piece) : p.iou > Double(YoloxDecoder.sameLabelIoU) || p.piece
+                if join { best = max(best, p.iou) }
+            }
+        }
+        return best
+    }
+
+    /// Two boxes' areas in one view, and the area they share.
+    private struct Overlap {
+        let both: Double
+        let areaA: Double
+        let areaB: Double
+    }
+
+    /// Their boxes in a view pointed between them; nil where they do not overlap.
+    private static func overlap(_ a: Found, _ b: Found) -> Overlap? {
+        if Sphere.dot(a.centre, b.centre) <= 0 { return nil }
+        guard let between = Sphere.unit(a.centre + b.centre) else { return nil }
         let view = Sphere.View.look(between, width: 2, height: 2, fov: 90)
-        guard let p = bounds(view, a.outline), let q = bounds(view, b.outline) else { return false }
+        guard let p = bounds(view, a.outline), let q = bounds(view, b.outline) else { return nil }
         let w = min(p[2], q[2]) - max(p[0], q[0])
         let h = min(p[3], q[3]) - max(p[1], q[1])
-        if w <= 0 || h <= 0 { return false }
-        let overlap = w * h
-        let areaP = (p[2] - p[0]) * (p[3] - p[1])
-        let areaQ = (q[2] - q[0]) * (q[3] - q[1])
-        let iou = overlap / (areaP + areaQ - overlap)
-        if iou > Double(YoloxDecoder.anyLabelIoU) { return true }
-        if a.view == b.view && a.label != b.label { return false }
-        if iou > Double(YoloxDecoder.sameLabelIoU) { return true }
-        return overlap > (a.whole && b.whole ? sameLabelInside : cutInside) * min(areaP, areaQ)
+        if w <= 0 || h <= 0 { return nil }
+        return Overlap(both: w * h, areaA: (p[2] - p[0]) * (p[3] - p[1]), areaB: (q[2] - q[0]) * (q[3] - q[1]))
     }
 
     /// `[left, top, right, bottom]` round `outline` in `view`; nil where part is behind it.

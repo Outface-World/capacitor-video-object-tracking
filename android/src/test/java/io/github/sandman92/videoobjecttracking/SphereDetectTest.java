@@ -31,26 +31,69 @@ public class SphereDetectTest {
         final float confidence;
         final String labelFromAbove;
         final float confidenceFromAbove;
+        /** The views, by index, that see the card at all; null for every view. */
+        final int[] seenBy;
+        /** The views, by index, that name it {@code labelFromAbove} instead of by their pitch; null for none. */
+        final int[] namedBy;
 
         Card(double[][] corners, String label, float confidence) {
             this(corners, label, confidence, label, confidence);
         }
 
         Card(double[][] corners, String label, float confidence, String labelFromAbove, float confidenceFromAbove) {
+            this(corners, label, confidence, labelFromAbove, confidenceFromAbove, null, null);
+        }
+
+        Card(
+            double[][] corners,
+            String label,
+            float confidence,
+            String labelFromAbove,
+            float confidenceFromAbove,
+            int[] seenBy,
+            int[] namedBy
+        ) {
             this.corners = corners;
             this.label = label;
             this.confidence = confidence;
             this.labelFromAbove = labelFromAbove;
             this.confidenceFromAbove = confidenceFromAbove;
+            this.seenBy = seenBy;
+            this.namedBy = namedBy;
+        }
+
+        /** The same card seen only by the views {@code seenBy}. */
+        Card seenOnlyBy(int... seenBy) {
+            return new Card(corners, label, confidence, labelFromAbove, confidenceFromAbove, seenBy, namedBy);
+        }
+
+        /** The same card, named {@code other} with {@code otherConfidence} by the views {@code namedBy} and {@code label} by the rest. */
+        Card namedBy(String other, float otherConfidence, int... namedBy) {
+            return new Card(corners, label, confidence, other, otherConfidence, seenBy, namedBy);
+        }
+
+        boolean seen(int view) {
+            return seenBy == null || contains(seenBy, view);
+        }
+
+        boolean other(int view, Sphere.View v) {
+            return namedBy == null ? v.forward[1] > 0.1 : contains(namedBy, view);
+        }
+
+        private static boolean contains(int[] views, int view) {
+            for (int v : views) if (v == view) return true;
+            return false;
         }
     }
 
     /** Sees each card whose corners are all ahead of the view and at least a third of whose box is in it. */
-    private static SphereDetect.Model seeing(Card... cards) {
+    private static SphereDetect.Model seeing(List<Sphere.View> views, Card... cards) {
         return (view) -> {
             List<YoloxDecoder.Detection> out = new ArrayList<>();
             double[] at = new double[2];
+            int index = views.indexOf(view);
             for (Card card : cards) {
+                if (!card.seen(index)) continue;
                 double left = Double.POSITIVE_INFINITY;
                 double top = Double.POSITIVE_INFINITY;
                 double right = Double.NEGATIVE_INFINITY;
@@ -76,7 +119,7 @@ public class SphereDetectTest {
                 if (r <= l || b <= t) continue;
                 double shown = ((r - l) * (b - t)) / area;
                 if (shown < 1 / 3.0) continue;
-                boolean above = view.forward[1] > 0.1;
+                boolean above = card.other(index, view);
                 out.add(
                     new YoloxDecoder.Detection(
                         above ? card.labelFromAbove : card.label,
@@ -93,7 +136,8 @@ public class SphereDetectTest {
     }
 
     private static List<SphereDetect.Found> detect(int maxResults, Card... cards) throws Exception {
-        return SphereDetect.detect(SphereDetect.views(INPUT, INPUT), seeing(cards), maxResults);
+        List<Sphere.View> views = SphereDetect.views(INPUT, INPUT);
+        return SphereDetect.detect(views, seeing(views, cards), maxResults);
     }
 
     private static void checkFoundOnce(SphereScene.Path path, int frame) throws Exception {
@@ -112,7 +156,7 @@ public class SphereDetectTest {
     }
 
     @Test
-    public void aSubjectIsFoundOnceWhereverItIs() throws Exception {
+    public void rowM1ASubjectIsFoundOnceWhereverItIs() throws Exception {
         checkFoundOnce(SphereScene.Path.EDGE, 0);
         checkFoundOnce(SphereScene.Path.ABOVE, 45);
         checkFoundOnce(SphereScene.Path.BELOW, 45);
@@ -122,7 +166,7 @@ public class SphereDetectTest {
     }
 
     @Test
-    public void aSubjectAcrossTheEdgesHasABoxRunningPastTheRightEdge() throws Exception {
+    public void rowM3ASubjectAcrossTheEdgesHasABoxRunningPastTheRightEdge() throws Exception {
         checkFoundOnce(SphereScene.Path.EDGE, 45);
         SphereScene scene = new SphereScene(SphereScene.Path.EDGE, 64, 32, 91);
         double[] box = detect(100, new Card(scene.corners(45), "chair", 0.9f)).get(0).box;
@@ -130,7 +174,7 @@ public class SphereDetectTest {
     }
 
     @Test
-    public void aSubjectOverAPoleHasABoxAsWideAsTheFrame() throws Exception {
+    public void rowM4ASubjectOverAPoleHasABoxAsWideAsTheFrame() throws Exception {
         checkFoundOnce(SphereScene.Path.OVERHEAD, 45);
         checkFoundOnce(SphereScene.Path.UNDERFOOT, 45);
         SphereScene over = new SphereScene(SphereScene.Path.OVERHEAD, 64, 32, 91);
@@ -146,18 +190,24 @@ public class SphereDetectTest {
 
     /** A card 20° high, its centre at {@code yaw}, {@code pitch}, upright. */
     private static Card card(double yaw, double pitch, String label, float confidence) {
+        return card(yaw, pitch, 10, 10, label, confidence);
+    }
+
+    /** A card {@code 2 × halfWide} by {@code 2 × halfHigh} degrees across its middle, its centre at {@code yaw}, {@code pitch}, upright. */
+    private static Card card(double yaw, double pitch, double halfWide, double halfHigh, String label, float confidence) {
         double[] c = Sphere.direction(yaw, pitch);
         double[] up = Sphere.direction(yaw, pitch + 90);
         double[] right = Sphere.cross(up, c);
-        double h = Math.tan(10 * Sphere.RAD);
+        double w = Math.tan(halfWide * Sphere.RAD);
+        double h = Math.tan(halfHigh * Sphere.RAD);
         double[][] corners = new double[4][];
         int i = 0;
         for (int s = -1; s <= 1; s += 2) {
             for (int t = -1; t <= 1; t += 2) {
                 corners[i++] = Sphere.unit(new double[] {
-                    c[0] + s * h * right[0] + t * h * up[0],
-                    c[1] + s * h * right[1] + t * h * up[1],
-                    c[2] + s * h * right[2] + t * h * up[2]
+                    c[0] + s * w * right[0] + t * h * up[0],
+                    c[1] + s * w * right[1] + t * h * up[1],
+                    c[2] + s * w * right[2] + t * h * up[2]
                 });
             }
         }
@@ -165,7 +215,7 @@ public class SphereDetectTest {
     }
 
     @Test
-    public void subjectsApartAreEachFoundTheMostConfidentFirstAndCapped() throws Exception {
+    public void rowM15SubjectsApartAreEachFoundTheMostConfidentFirstAndCapped() throws Exception {
         List<SphereDetect.Found> found = detect(
             100,
             card(10, 0, "chair", 0.6f),
@@ -182,14 +232,14 @@ public class SphereDetectTest {
     }
 
     @Test
-    public void boxesOverlappingAlmostWhollyAreOneSubjectWhateverTheirLabels() throws Exception {
+    public void rowM14BoxesOverlappingAlmostWhollyAreOneSubjectWhateverTheirLabels() throws Exception {
         assertEquals(1, detect(100, card(5, 0, "chair", 0.9f), card(5.5, 0, "couch", 0.5f)).size());
         // Overlapping by half, with labels that differ, two.
         assertEquals(2, detect(100, card(5, 0, "chair", 0.9f), card(15, 0, "dog", 0.5f)).size());
     }
 
     @Test
-    public void aSubjectNamedDifferentlyByTwoViewsIsFoundOnceByItsSurerName() throws Exception {
+    public void rowM5ASubjectNamedDifferentlyByTwoViewsIsFoundOnceByItsSurerName() throws Exception {
         // At 45° above, the view at the horizon and the view at 60° above both see all of it.
         for (double yaw : new double[] { 0, 30, 180 }) {
             List<SphereDetect.Found> found = detect(100, card(yaw, 45, "chair", 0.6f, "bench", 0.8f));
@@ -204,6 +254,112 @@ public class SphereDetectTest {
                 assertEquals("once: " + path + " frame " + frame, 1, found.size());
             }
         }
+    }
+
+    /** The labels found, most confident first. */
+    private static List<String> labels(List<SphereDetect.Found> found) {
+        List<String> out = new ArrayList<>();
+        for (SphereDetect.Found f : found) out.add(f.label);
+        return out;
+    }
+
+    @Test
+    public void rowM2APieceOneViewCutsOffIsTheSubjectAnotherViewSeesWhole() throws Exception {
+        // At yaw 178° the view at 120° sees a third of the card, cut by its edge; the view at 180° all of it.
+        assertEquals(1, detect(100, card(178, 0, "chair", 0.9f)).size());
+    }
+
+    @Test
+    public void rowM6ASubjectNamedDifferentlyByViewsTurnedAboutAPoleIsFoundOnce() throws Exception {
+        // Overhead, the four views at 60° above see all of it, each turned a quarter from the next.
+        List<SphereDetect.Found> over = detect(100, card(0, 90, "chair", 0.6f).namedBy("bench", 0.8f, 7, 9));
+        assertEquals(List.of("bench"), labels(over));
+        List<SphereDetect.Found> near = detect(100, card(45, 80, "chair", 0.6f).namedBy("bench", 0.8f, 7, 9));
+        assertEquals(List.of("bench"), labels(near));
+        List<SphereDetect.Found> under = detect(100, card(0, -90, "chair", 0.6f).namedBy("bench", 0.8f, 11, 13));
+        assertEquals(List.of("bench"), labels(under));
+    }
+
+    @Test
+    public void rowM7APieceNamedDifferentlyFromTheWholeIsTheSameSubject() throws Exception {
+        // Across the edges: the view at 120° names its third of the card a bench.
+        assertEquals(List.of("chair"), labels(detect(100, card(178, 0, "chair", 0.6f).namedBy("bench", 0.8f, 2))));
+        // The view at -120° sees half of the card at yaw 185°, and is surer of its name.
+        assertEquals(List.of("bench"), labels(detect(100, card(185, 0, "chair", 0.3f).namedBy("bench", 1f, 4))));
+    }
+
+    /** A person 16° by 30° and a bag 4° square inside it, both seen whole by the views that see them. */
+    private static void checkNestedAreApart(
+        double yaw,
+        double pitch,
+        double bagYaw,
+        double bagPitch,
+        double halfWide,
+        double halfHigh
+    ) throws Exception {
+        String at = "person at " + yaw + ", " + pitch;
+        Card person = card(yaw, pitch, halfWide, halfHigh, "person", 0.7f);
+        Card bag = card(bagYaw, bagPitch, 2, 2, "handbag", 0.8f);
+        List<SphereDetect.Found> found = detect(100, person, bag);
+        assertEquals(at, List.of("handbag", "person"), labels(found));
+        assertEquals(at, 0.7f, found.get(1).confidence, 1e-6);
+        double off = Sphere.angle(found.get(1).centre, Sphere.direction(yaw, pitch));
+        assertTrue(at + ": the person " + off + "° off", off <= DIRECTION_BOUND);
+        // The outer the surer.
+        Card surePerson = card(yaw, pitch, halfWide, halfHigh, "person", 0.9f);
+        assertEquals(at, List.of("person", "handbag"), labels(detect(100, surePerson, bag)));
+    }
+
+    @Test
+    public void rowM9ASmallerSubjectOfAnotherLabelInsideALargerOneIsFoundApart() throws Exception {
+        // The views at yaw 0° and 60° both see all of each.
+        checkNestedAreApart(30, 0, 30, 4, 8, 15);
+    }
+
+    @Test
+    public void rowM10NestedSubjectsOfTwoLabelsAreFoundApartAboveAcrossTheEdgesAndAtThePoles() throws Exception {
+        checkNestedAreApart(0, 45, 3, 40, 6, 14);
+        checkNestedAreApart(25, 15, 25, 19, 8, 15);
+        checkNestedAreApart(180, 45, 183, 40, 6, 14);
+        checkNestedAreApart(0, 84, 0, 80, 6, 14);
+        checkNestedAreApart(90, -84, 90, -80, 6, 14);
+    }
+
+    @Test
+    public void rowM11NestedSubjectsOfTwoLabelsEachSeenByOneViewAreFoundApart() throws Exception {
+        Card person = card(30, 0, 8, 15, "person", 0.7f).seenOnlyBy(1);
+        Card bag = card(30, 4, 2, 2, "handbag", 0.8f).seenOnlyBy(0);
+        assertEquals(List.of("handbag", "person"), labels(detect(100, person, bag)));
+    }
+
+    @Test
+    public void rowM17ASubjectInsideAPieceOfAnotherCutByItsViewIsFoundApart() throws Exception {
+        // The view at yaw 0° sees the person cut by its edge, and is surer of it; the view at 60° sees only the bag.
+        Card person = card(50, 0, 8, 15, "person", 0.9f).seenOnlyBy(0);
+        Card bag = card(50, 4, 2, 2, "handbag", 0.6f).seenOnlyBy(1);
+        assertEquals(List.of("person", "handbag"), labels(detect(100, person, bag)));
+    }
+
+    @Test
+    public void rowM12TwoSubjectsOfTwoLabelsOverlappingByHalfInTheSameViewsAreFoundApart() throws Exception {
+        // A rider on a horse: their boxes overlap past the same-label threshold, short of the any-label one.
+        Card horse = card(30, 0, 10, 8, "horse", 0.8f);
+        Card rider = card(30, 3, 8, 9, "person", 0.7f);
+        assertEquals(List.of("horse", "person"), labels(detect(100, horse, rider)));
+        assertEquals(
+            List.of("horse", "person"),
+            labels(detect(100, card(180, 45, 10, 8, "horse", 0.8f), card(180, 48, 8, 9, "person", 0.7f)))
+        );
+    }
+
+    @Test
+    public void rowM13TwoSubjectsOfOneLabelOneInFrontOfTheOtherAreFoundApart() throws Exception {
+        Card adult = card(30, 0, 8, 15, "person", 0.8f);
+        Card child = card(30, -6, 4, 7, "person", 0.7f);
+        List<SphereDetect.Found> found = detect(100, adult, child);
+        assertEquals(2, found.size());
+        assertEquals(0.8f, found.get(0).confidence, 1e-6);
+        assertEquals(0.7f, found.get(1).confidence, 1e-6);
     }
 
     /** {@link #card(double, double, String, float)}, named {@code labelFromAbove} by views above the horizon. */

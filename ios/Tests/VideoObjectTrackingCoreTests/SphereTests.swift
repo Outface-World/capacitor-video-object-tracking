@@ -2,8 +2,8 @@ import XCTest
 @testable import VideoObjectTrackingCore
 
 /// Directions, views and boxes on the sphere (the cases of `test-vectors/sphere.json`, which the
-/// Android tests run too), detections merged across views, and the equirectangular clips of
-/// `test-fixtures/sphere` tracked and detected through the decoder, each within 3° of the card.
+/// Android tests run too), and the equirectangular clips of `test-fixtures/sphere` tracked through
+/// the decoder, each within 3° of the card. `SphereDetectTests` holds detections merged across views.
 final class SphereTests: XCTestCase {
     static let directionBound = 3.0
     static let deg = 1e-3
@@ -99,95 +99,6 @@ final class SphereTests: XCTestCase {
             .render(LumaFrame(width: w, height: h, pixels: pixels, timeUs: 0))
         XCTAssertEqual(Int(view.pixels[20 * 40 + 5]), 220, accuracy: 1)
         XCTAssertEqual(Int(view.pixels[20 * 40 + 34]), 20, accuracy: 1)
-    }
-
-    // MARK: Detections merged across views
-
-    /// A card 20° square, its centre at `yaw`, `pitch`, upright.
-    private static func card(_ yaw: Double, _ pitch: Double) -> [Direction] {
-        let c = Sphere.direction(yaw: yaw, pitch: pitch)
-        let up = Sphere.direction(yaw: yaw, pitch: pitch + 90)
-        let right = Sphere.cross(up, c)
-        let half = tan(10 * Sphere.rad)
-        return [(-1.0, -1.0), (-1, 1), (1, -1), (1, 1)].map { Sphere.unit(c + right * ($0.0 * half) + up * ($0.1 * half))! }
-    }
-
-    /// A model that sees each card whose corners are all ahead of the view and a third of whose box is in it.
-    private static func seeing(_ cards: [(corners: [Direction], label: String, confidence: Float)]) -> (Sphere.View) -> [Detection] {
-        { view in
-            cards.compactMap { card -> Detection? in
-                var points: [(x: Double, y: Double)] = []
-                for corner in card.corners {
-                    guard let at = view.project(corner) else { return nil }
-                    points.append((at.x + 0.5, at.y + 0.5))
-                }
-                let left = points.map(\.x).min()!, right = points.map(\.x).max()!
-                let top = points.map(\.y).min()!, bottom = points.map(\.y).max()!
-                let l = max(0, left), t = max(0, top), r = min(Double(view.width), right), b = min(Double(view.height), bottom)
-                guard r > l, b > t else { return nil }
-                let shown = (r - l) * (b - t) / ((right - left) * (bottom - top))
-                guard shown >= 1.0 / 3 else { return nil }
-                return Detection(label: card.label, confidence: card.confidence * Float(shown), x: Float(l / Double(view.width)),
-                                 y: Float(t / Double(view.height)), width: Float((r - l) / Double(view.width)),
-                                 height: Float((b - t) / Double(view.height)))
-            }
-        }
-    }
-
-    private static func detect(_ maxResults: Int, _ cards: [(corners: [Direction], label: String, confidence: Float)]) -> [SphereDetect.Found] {
-        SphereDetect.detect(SphereDetect.views(width: 416, height: 416), maxResults: maxResults, seeing(cards))
-    }
-
-    func testASubjectIsFoundOnceWhereverItIs() {
-        for (yaw, pitch) in [(150.0, 0.0), (180, 0), (180, 60), (-170, -60), (0, 90), (90, -90), (30, 45)] {
-            let found = Self.detect(100, [(Self.card(yaw, pitch), "chair", 0.9)])
-            XCTAssertEqual(found.count, 1, "\(yaw), \(pitch)")
-            guard let f = found.first else { continue }
-            XCTAssertLessThanOrEqual(Sphere.angle(f.centre, Sphere.direction(yaw: yaw, pitch: pitch)), Self.directionBound, "\(yaw), \(pitch)")
-            XCTAssertTrue(f.box[0] >= 0 && f.box[0] < 1)
-        }
-        let across = Self.detect(100, [(Self.card(180, 0), "chair", 0.9)])[0].box
-        XCTAssertTrue(across[0] + across[2] > 1, "\(across)")
-        let top = Self.detect(100, [(Self.card(0, 90), "chair", 0.9)])[0].box
-        XCTAssertEqual(top, [0, 0, 1, top[3]])
-    }
-
-    func testASubjectNamedDifferentlyByTwoViewsIsFoundOnceByItsSurerName() {
-        // Views above the horizon name the card a bench, more surely; at 45° above, the view at the
-        // horizon and the view at 60° above both see all of it.
-        for yaw in [0.0, 30, 180] {
-            let corners = Self.card(yaw, 45)
-            let model: (Sphere.View) -> [Detection] = { view in
-                let above = view.forward.y > 0.1
-                return Self.seeing([(corners, above ? "bench" : "chair", above ? 0.8 : 0.6)])(view)
-            }
-            let found = SphereDetect.detect(SphereDetect.views(width: 416, height: 416), maxResults: 100, model)
-            XCTAssertEqual(found.count, 1, "yaw \(yaw)")
-            XCTAssertEqual(found.first?.label, "bench")
-            XCTAssertEqual(found.first?.confidence ?? 0, 0.8, accuracy: 1e-6)
-        }
-    }
-
-    func testSubjectsApartAreEachFoundTheMostConfidentFirstAndCapped() {
-        let found = Self.detect(100, [(Self.card(10, 0), "chair", 0.6), (Self.card(-100, 30), "dog", 0.8), (Self.card(170, -50), "chair", 0.7)])
-        XCTAssertEqual(found.map(\.label), ["dog", "chair", "chair"])
-        XCTAssertEqual(found[1].confidence, 0.7, accuracy: 1e-6)
-        XCTAssertEqual(Self.detect(1, [(Self.card(10, 0), "chair", 0.6), (Self.card(-100, 30), "dog", 0.8)]).map(\.label), ["dog"])
-    }
-
-    func testBoxesOverlappingAlmostWhollyAreOneSubjectWhateverTheirLabels() {
-        XCTAssertEqual(Self.detect(100, [(Self.card(5, 0), "chair", 0.9), (Self.card(5.5, 0), "couch", 0.5)]).count, 1)
-        XCTAssertEqual(Self.detect(100, [(Self.card(5, 0), "chair", 0.9), (Self.card(15, 0), "dog", 0.5)]).count, 2)
-    }
-
-    func testABoxWhoseLeftEdgeRoundsToTheRightEdgeStartsAtTheLeft() throws {
-        let c = Sphere.direction(yaw: 0, pitch: 0)
-        let json = SphereDetect.Found(label: "chair", confidence: 0.5, view: 0, whole: true, offAxis: 0, centre: c, outline: [c],
-                                      box: [0.999999, 0.4, 0.1, 0.2], fieldOfView: 30).json
-        let box = try XCTUnwrap(json["box"] as? [String: Double])
-        XCTAssertEqual(box["x"], 0)
-        XCTAssertEqual(box["width"]!, 0.1, accuracy: 1e-9)
-        XCTAssertEqual(json["fieldOfView"] as? Double, 30)
     }
 
     // MARK: The clips

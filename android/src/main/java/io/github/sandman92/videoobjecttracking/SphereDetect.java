@@ -38,18 +38,24 @@ final class SphereDetect {
     /** A box nearer a view's edge than this, input pixels, is cut by it: another view may hold all of it. */
     static final double EDGE_PX = 2;
     /**
-     * Two boxes overlapping more than this are one subject: of one label, or seen in different
-     * views, where the model may name one subject differently. Two boxes of different labels in one
-     * view are one only past {@link YoloxDecoder#ANY_LABEL_IOU}, as on flat video.
+     * Within one view the decoder has already decided: two boxes are one subject past
+     * {@link YoloxDecoder#ANY_LABEL_IOU}, or past this with one label.
      */
     static final double SAME_LABEL_IOU = YoloxDecoder.SAME_LABEL_IOU;
-    /** Or where this much of the smaller lies in the larger. */
-    static final double SAME_LABEL_INSIDE = 0.7;
+    static final double ANY_LABEL_IOU = YoloxDecoder.ANY_LABEL_IOU;
     /**
-     * Or this much, where a view's edge cuts one of them: the box round a cut piece near a view's
-     * edge, where the view stretches most, holds background the subject's box does not.
+     * A box cut by its view's edge and a box from another view are one subject when this much of
+     * the smaller lies in the larger: the box round a piece near a view's edge, where the view
+     * stretches most, holds background the subject's box does not, so either may be the larger.
      */
-    static final double CUT_INSIDE = 0.5;
+    static final double CUT_INSIDE = 0.4;
+    /**
+     * Where one of two boxes from two views is cut by its view's edge, they are one subject only if
+     * the smaller is more than this share of the larger: a box far smaller is a subject inside the
+     * other (a bag on a person), while a piece's box, stretched near its view's edge, is within a
+     * few times the subject's.
+     */
+    static final double PIECE_SIZE = 0.1;
 
     /** One subject on the sphere. */
     static final class Found {
@@ -188,58 +194,153 @@ final class SphereDetect {
     }
 
     /**
-     * Each subject once: whole detections first, then nearest their view's middle, each joining the
-     * first earlier one it matches; the first of a group stands for it, with the label and
-     * confidence of the group's most confident. How-it-works → "Merging".
+     * Each subject once, in two stages: boxes of one label grouped, then groups of different
+     * labels joined where no view holds both. The first of a group, whole and nearest its view's
+     * middle, stands for it with the label and confidence of its most confident. How-it-works →
+     * "Merging".
      */
     static List<Found> merge(List<Found> all, int maxResults) {
         List<Found> order = new ArrayList<>(all);
         order.sort((a, b) -> a.whole != b.whole ? (a.whole ? -1 : 1) : Double.compare(a.offAxis, b.offAxis));
-        int n = order.size();
-        int[] group = new int[n];
-        int[] best = new int[n];
-        List<Integer> kept = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
-            group[i] = i;
-            // Against the ones dropped too: a piece another view cut off a dropped box is that subject.
-            for (int j = 0; j < i; j++) {
-                if (same(order.get(i), order.get(j))) {
-                    group[i] = group[j];
-                    break;
-                }
+        Pair[][] pairs = pairs(order);
+        List<List<Integer>> groups = oneLabelGroups(pairs);
+        joinGroups(groups, pairs);
+        List<Found> out = new ArrayList<>(groups.size());
+        for (List<Integer> g : groups) {
+            int first = g.get(0);
+            int best = first;
+            for (int i : g) {
+                first = Math.min(first, i);
+                if (order.get(i).confidence > order.get(best).confidence) best = i;
             }
-            if (group[i] == i) {
-                kept.add(i);
-                best[i] = i;
-            } else if (order.get(i).confidence > order.get(best[group[i]]).confidence) {
-                best[group[i]] = i;
-            }
+            out.add(order.get(first).named(order.get(best).label, order.get(best).confidence));
         }
-        List<Found> out = new ArrayList<>(kept.size());
-        for (int i : kept) out.add(order.get(i).named(order.get(best[i]).label, order.get(best[i]).confidence));
         out.sort((a, b) -> Float.compare(b.confidence, a.confidence));
         return out.size() > maxResults ? new ArrayList<>(out.subList(0, maxResults)) : out;
     }
 
-    /** Whether two detections are one subject: their boxes compared in a view pointed between them. */
-    static boolean same(Found a, Found b) {
-        if (Sphere.dot(a.centre, b.centre) <= 0) return false;
+    /** Every two of {@code order} compared; null on the diagonal. */
+    private static Pair[][] pairs(List<Found> order) {
+        int n = order.size();
+        Pair[][] pairs = new Pair[n][n];
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < i; j++) {
+                pairs[i][j] = pair(order.get(i), order.get(j));
+                pairs[j][i] = pairs[i][j];
+            }
+        }
+        return pairs;
+    }
+
+    /** The first stage: each detection, in order, joins the group it overlaps best by the decoder's rule or as a piece of one label. */
+    private static List<List<Integer>> oneLabelGroups(Pair[][] pairs) {
+        List<List<Integer>> groups = new ArrayList<>();
+        for (int i = 0; i < pairs.length; i++) {
+            List<Integer> into = null;
+            double bestIou = -1;
+            for (List<Integer> g : groups) {
+                double iou = joins(pairs, List.of(i), g, true);
+                if (iou > bestIou) {
+                    bestIou = iou;
+                    into = g;
+                }
+            }
+            if (into == null) {
+                into = new ArrayList<>();
+                groups.add(into);
+            }
+            into.add(i);
+        }
+        return groups;
+    }
+
+    /** The second stage: two groups join, the best pair first, while any pair can. */
+    private static void joinGroups(List<List<Integer>> groups, Pair[][] pairs) {
+        while (true) {
+            int bestA = -1;
+            int bestB = -1;
+            double bestIou = -1;
+            for (int a = 0; a < groups.size(); a++) {
+                for (int b = a + 1; b < groups.size(); b++) {
+                    double iou = joins(pairs, groups.get(a), groups.get(b), false);
+                    if (iou > bestIou) {
+                        bestIou = iou;
+                        bestA = a;
+                        bestB = b;
+                    }
+                }
+            }
+            if (bestA < 0) return;
+            groups.get(bestA).addAll(groups.remove(bestB));
+        }
+    }
+
+    /** Two detections' boxes compared in a view pointed between them. */
+    private static final class Pair {
+
+        final double iou;
+        /** Whether they are one subject by the decoder's rule. */
+        final boolean decoded;
+        /** Whether one view holds both as two subjects: they are never one. */
+        final boolean apart;
+        /** Whether, from two views, one is cut by its view's edge and they are one subject by {@link #CUT_INSIDE} and {@link #PIECE_SIZE}. */
+        final boolean piece;
+        final boolean sameLabel;
+
+        Pair(double iou, boolean decoded, boolean apart, boolean piece, boolean sameLabel) {
+            this.iou = iou;
+            this.decoded = decoded;
+            this.apart = apart;
+            this.piece = piece;
+            this.sameLabel = sameLabel;
+        }
+    }
+
+    private static Pair pair(Found a, Found b) {
+        boolean sameLabel = a.label.equals(b.label);
+        boolean oneView = a.view == b.view;
+        double[] o = overlap(a, b);
+        if (o == null) return new Pair(0, false, oneView, false, sameLabel);
+        double iou = o[0] / (o[1] + o[2] - o[0]);
+        boolean decoded = iou > ANY_LABEL_IOU || (sameLabel && iou > SAME_LABEL_IOU);
+        double smaller = Math.min(o[1], o[2]);
+        boolean piece = !oneView && !(a.whole && b.whole) && o[0] > CUT_INSIDE * smaller && smaller > PIECE_SIZE * Math.max(o[1], o[2]);
+        return new Pair(iou, decoded, oneView && !decoded, piece, sameLabel);
+    }
+
+    /**
+     * The best IoU of a pair that joins groups {@code g} and {@code h}, or -1 where none does or one
+     * view holds a member of each as two subjects. With {@code oneLabel} a pair joins by the
+     * decoder's rule or as a piece of one label; without, past {@link #SAME_LABEL_IOU} or as a piece.
+     */
+    private static double joins(Pair[][] pairs, List<Integer> g, List<Integer> h, boolean oneLabel) {
+        double best = -1;
+        for (int i : g) {
+            for (int j : h) {
+                Pair p = pairs[i][j];
+                if (p.apart) return -1;
+                boolean join = oneLabel ? p.decoded || (p.sameLabel && p.piece) : p.iou > SAME_LABEL_IOU || p.piece;
+                if (join) best = Math.max(best, p.iou);
+            }
+        }
+        return best;
+    }
+
+    /**
+     * {@code [overlap, area of a, area of b]} of their boxes in a view pointed between them; null
+     * where they do not overlap.
+     */
+    private static double[] overlap(Found a, Found b) {
+        if (Sphere.dot(a.centre, b.centre) <= 0) return null;
         double[] between = Sphere.unit(new double[] { a.centre[0] + b.centre[0], a.centre[1] + b.centre[1], a.centre[2] + b.centre[2] });
         Sphere.View view = Sphere.View.look(between, 2, 2, 90);
         double[] p = bounds(view, a.outline);
         double[] q = bounds(view, b.outline);
-        if (p == null || q == null) return false;
+        if (p == null || q == null) return null;
         double w = Math.min(p[2], q[2]) - Math.max(p[0], q[0]);
         double h = Math.min(p[3], q[3]) - Math.max(p[1], q[1]);
-        if (w <= 0 || h <= 0) return false;
-        double overlap = w * h;
-        double areaP = (p[2] - p[0]) * (p[3] - p[1]);
-        double areaQ = (q[2] - q[0]) * (q[3] - q[1]);
-        double iou = overlap / (areaP + areaQ - overlap);
-        if (iou > YoloxDecoder.ANY_LABEL_IOU) return true;
-        if (a.view == b.view && !a.label.equals(b.label)) return false;
-        if (iou > SAME_LABEL_IOU) return true;
-        return overlap > (a.whole && b.whole ? SAME_LABEL_INSIDE : CUT_INSIDE) * Math.min(areaP, areaQ);
+        if (w <= 0 || h <= 0) return null;
+        return new double[] { w * h, (p[2] - p[0]) * (p[3] - p[1]), (q[2] - q[0]) * (q[3] - q[1]) };
     }
 
     /** {@code [left, top, right, bottom]} round {@code outline} in {@code view}; null where part is behind it. */
