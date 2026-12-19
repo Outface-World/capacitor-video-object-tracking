@@ -34,7 +34,7 @@ export const MARGIN = 1.4;
 export const NARROWEST = 20;
 export const WIDEST = 150;
 
-/** The view's horizontal angle for a row's field of view: the margin added, kept between the limits. */
+/** The view's angle across its shorter side for a row's field of view: the margin added, kept between the limits. */
 export function viewAngle(fieldOfView) {
   return Math.min(WIDEST, Math.max(NARROWEST, fieldOfView * MARGIN));
 }
