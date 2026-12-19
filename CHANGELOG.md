@@ -2,6 +2,23 @@
 
 Every release is listed here, newest first. Versions follow [semantic versioning](https://semver.org/).
 
+## 0.3.0 (unreleased)
+
+- `track()` takes `findAgain`: with a loaded model, a box or a detection lost from view is found
+  again by the detector, and the path carries on from a `recovered` row. The frames between have
+  no rows. A threshold sets how alike a detection must be (0.7 by default), and a limit how long
+  to look after each loss.
+- With `findAgain` the detector checks the box as the subject is followed, so a subject covered
+  slowly is lost instead of the box staying on the cover.
+- `getJob()` and `trackProgress` give `findAgain`: whether it is on, and if not, the reason. A
+  drawn box takes its label from the detector on the start frame, and `getJob()` reports it.
+- `unloadModel()` leaves a model in use by a find-again track loaded until the track ends. On
+  Android a job in a new process loads its model again from the same file.
+- New refusals: `find-again-with-points`, `unknown-model`, `threshold-outside-range`,
+  `max-gap-not-positive`.
+- The example app offers the cover clip, a find-again switch with threshold and limit, and says
+  when find-again is off and why.
+
 ## 0.2.0 (unreleased)
 
 - `loadModel()` loads an object detection model the app supplies: a `.tflite` file on Android, a

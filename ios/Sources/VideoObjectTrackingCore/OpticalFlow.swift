@@ -1,7 +1,7 @@
 import Foundation
 
 /// One frame's brightness as shown (rotation applied), row-major, one byte a pixel. A track that
-/// finds its subject again also gets the frame's colour at the same size: blue and red difference
+/// finds its subject again also gets the frame's colour, turned the same way: blue and red difference
 /// planes of half the width and height, rounded up.
 public struct LumaFrame {
     public let width: Int

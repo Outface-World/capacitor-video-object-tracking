@@ -76,13 +76,39 @@ const { jobId } = await VideoObjectTracking.track({ video, startTimeMs: timeMs, 
 - **Positions** are fractions of the frame as displayed, after the video's rotation: `0,0` is the top left and `1,1` the bottom right. Times are the video's presentation time in milliseconds.
 - **Sampling.** Frames are tracked at up to 30 a second of video, counted from the start frame, which is always a row. A 60 fps file is tracked on every other frame.
 - **Order.** The track runs forwards from the start frame to the end of the range, then backwards from the start frame to the range's beginning. A range that begins at the start time has no backward part.
-- **Losing the subject.** A side of the path ends at the range's end, or with one row of state `lost` at the first sampled frame without the subject. With points, each point is lost on its own and the side ends when the last one is. A lost subject is not looked for again in this version.
-- **Confidence** is the tracker's own score scaled to 0–1: how closely the picture under the box or points matches the frame before. It compares rows of this plugin with each other and nothing else. It is 1 on the start frame and 0 on a `lost` row.
+- **Losing the subject.** A side of the path ends at the range's end, or with one row of state `lost` at the first sampled frame without the subject. With points, each point is lost on its own and the side ends when the last one is. The tracker loses a box when most of it is covered at once or its centre leaves the frame; a subject covered slowly can leave the box on the cover with no `lost` row. With `findAgain` the detector also checks the box, and a lost subject is looked for again ("Finding a lost subject again" below).
+- **Confidence** is the tracker's own score scaled to 0–1: how closely the picture under the box or points matches the frame before. It compares rows of this plugin with each other and nothing else. It is 1 on the start frame and 0 on a `lost` row. On a `recovered` row it is the detection's likeness to the subject instead.
 - **Jobs** run one at a time, in the order they were asked for. A job is `queued`, `running`, `done`, `failed` or `cancelled`; `getJob()` answers `unknown` for an id the plugin does not hold. A job that has ended is kept, a `done` one with its path, until the app calls `cancel()` for it: on Android in the app's files, across restarts of the app; on iOS in memory, until the app's process ends. Call `cancel()` once a finished path has been read, or its file stays.
 - **Nothing to follow.** A box or point on flat colour or on one straight edge fails the job with the reason `nothing-to-follow`, decided from the start frame alone, also while the job is queued behind another.
 - **In the background.** On Android a job is WorkManager work: it carries on with the app in the background and outlives the app's process, and a job the system stops starts again from the start frame, up to three runs in all: stopped a third time, it fails. After the app's process ends, the system can hold the new process until the app is opened again; the job carries on then. A track over more than 60 s of footage runs as a foreground service with a notification, whose title is the `notificationTitle` option. On iOS jobs are held in memory: a job running when the app goes to the background is stopped and starts again from the start frame when the app returns, and jobs end with the process. A job is never `done` with part of a path.
 - **A `content://` video.** Android ends the access a picker gave to a URI with the app's process, unless the app keeps it. Where the URI offers that (the system photo picker, the document picker), the plugin keeps it from `track()` until the job ends, with `takePersistableUriPermission`, and then gives it up. Access the app had kept before `track()` is left alone: an app that needs the access after the job keeps it first. Where a URI's access cannot be kept and ends with the app's process, a job that has not finished is dropped at its next run: it sends `trackProgress` with the state `unknown`, and `getJob()` answers `unknown`.
 - **Streaming.** With `stream: true` the job sends `trackRows` events as it goes. A job that starts again sends its rows again with the next `run` number: drop the rows of earlier runs.
+
+## Finding a lost subject again
+
+```typescript
+const model = await VideoObjectTracking.loadModel({ path: 'public/models/detector.tflite' });
+const { jobId } = await VideoObjectTracking.track({
+  video,
+  startTimeMs: 4200,
+  box: { x: 0.42, y: 0.31, width: 0.12, height: 0.3 }, // or subject: a detection
+  findAgain: { modelId: model.modelId, threshold: 0.7, maxGapMs: 10000 },
+  stream: true,
+});
+```
+
+- **The option.** `findAgain` names a model from `loadModel()`. It is off by default, and a track without it runs as above. It takes a box or a detection as the subject: with points it is refused as `find-again-with-points`, and with an id the plugin does not hold as `unknown-model`.
+- **The subject's label.** A detection brings its label. A drawn box takes the label of the detection on the start frame that overlaps it most, at an intersection over union of 0.3 or more, among detections of confidence 0.25 or more. With none, the track runs without find-again, and says so (below): the box can still be followed.
+- **Noticing a hidden subject.** While the subject is followed, the detector runs on one frame every 200 ms of video, the first sampled frame at least 190 ms after its last run. A detection of the label "on the box" has its centre inside the box or holds the box's centre. After two runs in a row with none, the subject is lost on that frame. This notices a subject covered slowly, which the tracker alone can follow onto the cover. So a track with `findAgain` can end a stretch earlier than the same track without it, and is slower while nothing is lost.
+- **Looking.** After a `lost` row, the detector runs on one frame every 200 ms of video on that side of the start frame. It scores each detection of the label for likeness to the subject and takes the most alike at or above the threshold. That frame's row is `recovered`, with the detection's box and the likeness as its confidence, and the tracker follows the box from there: the rows after it are `tracked`. A subject can be lost and found again more than once. Going back from the start frame, the `recovered` row is the earlier one in time.
+- **The gap.** The frames between a `lost` row and its `recovered` row have no rows: nothing is guessed across a gap. Draw nothing there.
+- **The likeness** is the plugin's own score, 0 to 1: the colours of the top and bottom halves of a box, weighted towards its middle, against a running average of the subject's colours from the detector's checks while it was followed. It uses no size, shape or place. It cannot tell apart two subjects of the label that look the same: find-again can take the other one.
+- **The threshold**, 0.7 by default, is how alike a detection must be. On the generated cover clip with a second chair beside the subject (`test-fixtures/object/cover-pair.mp4`), the subject's detections after the cover scored 0.917 at the lowest and the other chair's 0.262 at the highest. 0.7 is nearer the subject's score than the other's, so a wrong subject is rarer than a missed one. Lower it for footage where the subject's look changes, with the light or as it turns; raise it where subjects of the label look alike.
+- **The limit**, `maxGapMs`, is how long to look after each loss, in milliseconds of video from the `lost` row. Past it, that side of the path ends at the `lost` row. Without it, the plugin looks to the end of the range, with a detector run every 200 ms of video.
+- **Find-again turns off** for the rest of the job when the drawn box has no detection under it (`no-detection-under-box`), when the model cannot be had (`model-unavailable`, below) or when a run of the detector fails (`detector-failed`). The track goes on, and a subject lost after that ends its side. `trackProgress` and `getJob()` give `findAgain`: `{ on: true }`, or `{ on: false, off, message }` with the reason and one line that says why. The path so far stands, and the job still ends `done`. A stopped job does not turn it off.
+- **`unloadModel()`** while a track uses the model resolves at once. The id is gone: a new `track()`, `detect()` or `benchmark()` with it is refused as `unknown-model`. Each track asked for with the model, queued or running, keeps it until the track ends, and the model leaves memory when the last of them ends. A `detect()` on a model a track is using waits its turn with the track's runs.
+- **On Android, in a new process.** A job that runs after the app's process has ended loads the model again from the path `loadModel()` was given, with the same `description`. If the file is gone or no longer loads, the track runs without find-again, turned off as `model-unavailable`. On iOS jobs end with the process.
+- **Streaming.** `lost` and `recovered` rows are sent like any other, and `trackProgress` events keep coming while the plugin looks.
 
 ## Models
 
@@ -94,7 +120,7 @@ The app supplies the model: the plugin loads a file and ships none.
 - **What the plugin gives a model.** The frame, turned upright, is scaled to fit the input size with its aspect kept and placed at the top left; the rest is grey (114). One float32 image input, in BGR order, with values from 0 to 255, channels last or first. This is how YOLOX is trained. The boxes are mapped back to the frame as displayed.
 - **Detections.** `detect()` reads the last frame at or before the time and returns any class the labels name: each anchor gives its most likely label, with a confidence of the objectness times that label's score. Overlapping boxes of one label (intersection over union above 0.45) are kept once, the most confident, and so are boxes of different labels over 0.7. By default detections under a confidence of 0.25 are dropped and at most 100 are returned. Calls on one model run one at a time; `detect()` does not wait for a track.
 - **What runs it.** On Android the GPU, through LiteRT's GPU delegate, and the CPU where the GPU refuses the model at load or at its first run. The plugin runs no model on an NPU, and `deviceInfo()` lists it as `not-supported`. On iOS Core ML chooses among the Neural Engine, the GPU and the CPU; from iOS 17.4 `loadModel()` and `benchmark()` report the ones it planned for the model, and before then the ones the plugin allows. A simulator runs models on the CPU. `benchmark()` runs the model alone on generated input, 3 runs to warm up and 10 timed, and returns the median.
-- **Loaded models** stay loaded until `unloadModel()` or the end of the app's process. A model too large for the device is refused as `load-failed`, with the platform's error.
+- **Loaded models** stay loaded until `unloadModel()` or the end of the app's process; a track with `findAgain` keeps its model until the track ends. A model too large for the device is refused as `load-failed`, with the platform's error.
 - **The licence.** A model's weights come with their own licence, and shipping them in an app is the app's concern.
 - **On iOS in the background**, a `detect()` or `benchmark()` the system stops is refused as `interrupted`. Call it again.
 
@@ -132,7 +158,7 @@ WorkManager, which runs the jobs, declares permissions in its own manifest: `WAK
 
 ## Example app
 
-`example-app/` is a small Capacitor app that picks a video or uses a generated clip, takes a box or up to three points on a frame, runs a streaming track and draws the result over the video. It also shows `deviceInfo()`, loads a model and benchmarks it, draws what `detect()` finds on the paused frame, and tracks the box tapped. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run it.
+`example-app/` is a small Capacitor app that picks a video or uses a generated clip, takes a box or up to three points on a frame, runs a streaming track and draws the result over the video. It also shows `deviceInfo()`, loads a model and benchmarks it, draws what `detect()` finds on the paused frame, and tracks the box tapped. It offers a generated cover clip and a find-again switch with threshold and limit fields, and says when find-again is off and why. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run it.
 
 ## Measurements
 
@@ -151,6 +177,15 @@ How long `detect()` took on one frame of a 1080p clip (the example app's object 
 |---|---|---|
 | Android emulator: Android 16 (API 36), arm64, on an Apple M6 Mac; debug build | 134 ms | 14.4 ms |
 | iOS simulator: iPhone 18 Pro, iOS 27.0, on the same Mac; debug build | 212 ms | 14.3 ms |
+| Android phone | not measured | not measured |
+| iPhone | not measured | not measured |
+
+How long one track took over the generated cover clip (`test-fixtures/object/cover.mp4`, 1280 × 720, 30 frames a second, 8 s), started from the first frame with a box round the chair, with the test model for find-again. The chair passes behind a panel. With find-again on, the path has a gap while the chair is hidden and 169 rows; with it off, the tracker follows the box onto the panel and the path has all 240 rows. Measured by the on-device tests (`FindAgainOnDeviceTest` and `FindAgainModelTests`).
+
+| Device | Find-again off | Find-again on |
+|---|---|---|
+| Android emulator: Android 16 (API 36), arm64, on an Apple M6 Mac; debug build | 14.6 s | 21.9 s |
+| iOS simulator: iPhone 18 Pro, iOS 27.0, on the same Mac; debug build | 11.8 s | 13.5 s |
 | Android phone | not measured | not measured |
 | iPhone | not measured | not measured |
 
@@ -203,8 +238,8 @@ Start following a box, or one to three points, through a range of a video file.
 
 Resolves at once with the id of a background job. The job tracks forwards from the start
 frame to the end of the range, then from the start frame back to the beginning of the range.
-Each side ends at the end of the range or where the subject is lost. Tracks run one at a
-time: a job started while another runs is `queued`.
+Each side ends at the end of the range or where the subject is lost, unless `findAgain` finds
+it again. Tracks run one at a time: a job started while another runs is `queued`.
 
 A request the plugin cannot run is rejected at once. The error's `code` is a
 `TrackRefusalReason`.
@@ -356,6 +391,9 @@ unloadModel(options: ModelOptions) => Promise<void>
 Release a loaded model. Calls already made on it finish first. Its id is refused from then
 on.
 
+A track already asked for with this model in `findAgain`, queued or running, goes on using
+it until the track ends: the model stays in memory until the last such track ends.
+
 Rejected with `invalid-options` without an id, and `unknown-model` for an id the plugin does
 not hold.
 
@@ -377,7 +415,8 @@ detect(options: DetectOptions) => Promise<DetectResult>
 Find the subjects in one frame of a video file: the last frame shown at or before `timeMs`.
 
 One frame per call. Calls on one model run one at a time, in the order they were made; a
-call does not wait for a track. A request the plugin cannot run is rejected. The error's
+call does not wait for a track, but takes its turn with the detector runs of a track that
+finds again with the same model. A request the plugin cannot run is rejected. The error's
 `code` is a `DetectRefusalReason`.
 
 | Param         | Type                                                    |
@@ -449,16 +488,17 @@ hold, `interrupted` on iOS when the app went to the background during the runs, 
 
 #### TrackOptions
 
-| Prop                    | Type                                            | Description                                                                                                                                                                                                                                                                                                                                                                                                                                           | Default                       | Since |
-| ----------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----- |
-| **`video`**             | <code>string</code>                             | The video file on the device: an absolute path, a `file://` URL or, on Android, a `content://` URI. Any other URL is refused as `network-url`. iOS reads the container type from the file's extension. On Android the plugin keeps the app's access to a `content://` URI until the job ends, where the URI offers that. Where it does not and the access ends with the app's process, a job that has not finished is dropped and reads as `unknown`. |                               | 0.1.0 |
-| **`startTimeMs`**       | <code>number</code>                             | The time of the start frame, the frame the box or points were placed on, in milliseconds of the video's presentation time. The start frame is the last frame shown at or before this time.                                                                                                                                                                                                                                                            |                               | 0.1.0 |
-| **`range`**             | <code><a href="#timerange">TimeRange</a></code> | The part of the video to track. It must hold `startTimeMs`. Without it, the whole video is tracked.                                                                                                                                                                                                                                                                                                                                                   |                               | 0.1.0 |
-| **`box`**               | <code><a href="#box">Box</a></code>             | The subject as a box on the start frame. Give one of `box`, `points` and `subject`.                                                                                                                                                                                                                                                                                                                                                                   |                               | 0.1.0 |
-| **`points`**            | <code>Point[]</code>                            | The subject as one to three points on the start frame, followed together in one job. Give one of `box`, `points` and `subject`.                                                                                                                                                                                                                                                                                                                       |                               | 0.1.0 |
-| **`subject`**           | <code><a href="#detection">Detection</a></code> | The subject as a detection from `detect()`, with the `timeMs` that `detect()` returned as `startTimeMs`. The track starts from the detection's box on that frame and runs as a track from a drawn box, and `getJob()` reports the detection's label. Give one of `box`, `points` and `subject`. The model need not stay loaded.                                                                                                                       |                               | 0.2.0 |
-| **`stream`**            | <code>boolean</code>                            | Send the rows in `trackRows` events while the job runs. The finished path holds the same rows either way.                                                                                                                                                                                                                                                                                                                                             | <code>false</code>            | 0.1.0 |
-| **`notificationTitle`** | <code>string</code>                             | Android only. The title of the notification shown while a track over more than a minute of video runs as a foreground service.                                                                                                                                                                                                                                                                                                                        | <code>"Tracking video"</code> | 0.1.0 |
+| Prop                    | Type                                                          | Description                                                                                                                                                                                                                                                                                                                                                                                                                                           | Default                       | Since |
+| ----------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----- |
+| **`video`**             | <code>string</code>                                           | The video file on the device: an absolute path, a `file://` URL or, on Android, a `content://` URI. Any other URL is refused as `network-url`. iOS reads the container type from the file's extension. On Android the plugin keeps the app's access to a `content://` URI until the job ends, where the URI offers that. Where it does not and the access ends with the app's process, a job that has not finished is dropped and reads as `unknown`. |                               | 0.1.0 |
+| **`startTimeMs`**       | <code>number</code>                                           | The time of the start frame, the frame the box or points were placed on, in milliseconds of the video's presentation time. The start frame is the last frame shown at or before this time.                                                                                                                                                                                                                                                            |                               | 0.1.0 |
+| **`range`**             | <code><a href="#timerange">TimeRange</a></code>               | The part of the video to track. It must hold `startTimeMs`. Without it, the whole video is tracked.                                                                                                                                                                                                                                                                                                                                                   |                               | 0.1.0 |
+| **`box`**               | <code><a href="#box">Box</a></code>                           | The subject as a box on the start frame. Give one of `box`, `points` and `subject`.                                                                                                                                                                                                                                                                                                                                                                   |                               | 0.1.0 |
+| **`points`**            | <code>Point[]</code>                                          | The subject as one to three points on the start frame, followed together in one job. Give one of `box`, `points` and `subject`.                                                                                                                                                                                                                                                                                                                       |                               | 0.1.0 |
+| **`subject`**           | <code><a href="#detection">Detection</a></code>               | The subject as a detection from `detect()`, with the `timeMs` that `detect()` returned as `startTimeMs`. The track starts from the detection's box on that frame and runs as a track from a drawn box, and `getJob()` reports the detection's label. Give one of `box`, `points` and `subject`. The model need not stay loaded.                                                                                                                       |                               | 0.2.0 |
+| **`stream`**            | <code>boolean</code>                                          | Send the rows in `trackRows` events while the job runs. The finished path holds the same rows either way.                                                                                                                                                                                                                                                                                                                                             | <code>false</code>            | 0.1.0 |
+| **`findAgain`**         | <code><a href="#findagainoptions">FindAgainOptions</a></code> | Find the subject again with a loaded model after it is lost: the path carries on from where the detector finds it, marked `recovered`. A box or a detection only; refused with points. Without it, each side ends where the subject is lost.                                                                                                                                                                                                          |                               | 0.3.0 |
+| **`notificationTitle`** | <code>string</code>                                           | Android only. The title of the notification shown while a track over more than a minute of video runs as a foreground service.                                                                                                                                                                                                                                                                                                                        | <code>"Tracking video"</code> | 0.1.0 |
 
 
 #### TimeRange
@@ -500,16 +540,26 @@ A point as fractions of the frame as displayed (after the video's rotation), fro
 | **`confidence`** | <code>number</code>                 | The model's confidence in the detection, 0 to 1.                                           | 0.2.0 |
 
 
+#### FindAgainOptions
+
+| Prop            | Type                | Description                                                                                                                                                                                                                                                                               | Default          | Since |
+| --------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | ----- |
+| **`modelId`**   | <code>string</code> | A model id from `loadModel()`, loaded when `track()` is called. The track keeps the model until it ends, even if the app calls `unloadModel()` first. On Android a job that runs after the app's process has ended loads the model again from the same path, with the same `description`. |                  | 0.3.0 |
+| **`threshold`** | <code>number</code> | How much a detection must look like the subject to be taken for it, 0 to 1. The likeness is the plugin's own score of the detection's colours against the subject's while it was tracked; it is the `recovered` row's `confidence`.                                                       | <code>0.7</code> | 0.3.0 |
+| **`maxGapMs`**  | <code>number</code> | How long to look after each loss, in milliseconds of video counted from the `lost` row. Past it the plugin stops looking on that side of the start frame. Without it, it looks to the end of the range.                                                                                   |                  | 0.3.0 |
+
+
 #### TrackJob
 
-| Prop           | Type                                                    | Description                                                                                                  | Since |
-| -------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----- |
-| **`jobId`**    | <code>string</code>                                     |                                                                                                              | 0.1.0 |
-| **`state`**    | <code><a href="#trackjobstate">TrackJobState</a></code> |                                                                                                              | 0.1.0 |
-| **`progress`** | <code>number</code>                                     | How far along the job is, 0 to 1. 1 when `done`.                                                             | 0.1.0 |
-| **`path`**     | <code><a href="#trackpath">TrackPath</a></code>         | The finished path. Only when `done`: a job is never `done` with part of a path.                              | 0.1.0 |
-| **`failure`**  | <code><a href="#trackfailure">TrackFailure</a></code>   | Why the job failed. Only when `failed`.                                                                      | 0.1.0 |
-| **`label`**    | <code>string</code>                                     | The label of the detection the track started from, for a track started with `subject`. Absent for `unknown`. | 0.2.0 |
+| Prop            | Type                                                      | Description                                                                                                                                                                                                                                 | Since |
+| --------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`jobId`**     | <code>string</code>                                       |                                                                                                                                                                                                                                             | 0.1.0 |
+| **`state`**     | <code><a href="#trackjobstate">TrackJobState</a></code>   |                                                                                                                                                                                                                                             | 0.1.0 |
+| **`progress`**  | <code>number</code>                                       | How far along the job is, 0 to 1. 1 when `done`.                                                                                                                                                                                            | 0.1.0 |
+| **`path`**      | <code><a href="#trackpath">TrackPath</a></code>           | The finished path. Only when `done`: a job is never `done` with part of a path.                                                                                                                                                             | 0.1.0 |
+| **`failure`**   | <code><a href="#trackfailure">TrackFailure</a></code>     | Why the job failed. Only when `failed`.                                                                                                                                                                                                     | 0.1.0 |
+| **`label`**     | <code>string</code>                                       | The label of the detection the track started from, for a track started with `subject`. For a box tracked with `findAgain`, the label the detector gave the subject on the start frame, once the job has run that far. Absent for `unknown`. | 0.2.0 |
+| **`findAgain`** | <code><a href="#findagainstate">FindAgainState</a></code> | Whether the job finds its subject again, for a track asked for with `findAgain`. Absent otherwise, and for `unknown`.                                                                                                                       | 0.3.0 |
 
 
 #### TrackPath
@@ -522,13 +572,13 @@ A point as fractions of the frame as displayed (after the video's rotation), fro
 
 #### TrackRow
 
-| Prop             | Type                                              | Description                                                                                                                                                                                                                                                  | Since |
-| ---------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
-| **`timeMs`**     | <code>number</code>                               | The frame's presentation time, in milliseconds.                                                                                                                                                                                                              | 0.1.0 |
-| **`state`**      | <code><a href="#trackstate">TrackState</a></code> | `tracked` while the box, or at least one point, is followed. `lost` on the row that ends a side.                                                                                                                                                             | 0.1.0 |
-| **`confidence`** | <code>number</code>                               | The tracker's own score for this row, 0 to 1: how closely what it follows still matches the frame before. For points, the lowest score among the points still followed. 0 on a `lost` row. It compares rows of this plugin with each other and nothing else. | 0.1.0 |
-| **`box`**        | <code><a href="#box">Box</a></code>               | The box on this frame, for a box track. Absent on a `lost` row.                                                                                                                                                                                              | 0.1.0 |
-| **`points`**     | <code>TrackedPoint[]</code>                       | Each point on this frame, in the order given to `track()`, for a points track.                                                                                                                                                                               | 0.1.0 |
+| Prop             | Type                                              | Description                                                                                                                                                                                                                                                                                                                 | Since |
+| ---------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`timeMs`**     | <code>number</code>                               | The frame's presentation time, in milliseconds.                                                                                                                                                                                                                                                                             | 0.1.0 |
+| **`state`**      | <code><a href="#trackstate">TrackState</a></code> | `tracked` while the box, or at least one point, is followed. `lost` on the row where the subject is lost, and `recovered` on the row where `findAgain` finds it again.                                                                                                                                                      | 0.1.0 |
+| **`confidence`** | <code>number</code>                               | The tracker's own score for this row, 0 to 1: how closely what it follows still matches the frame before. For points, the lowest score among the points still followed. 0 on a `lost` row. On a `recovered` row, the detection's likeness to the subject. It compares rows of this plugin with each other and nothing else. | 0.1.0 |
+| **`box`**        | <code><a href="#box">Box</a></code>               | The box on this frame, for a box track. Absent on a `lost` row.                                                                                                                                                                                                                                                             | 0.1.0 |
+| **`points`**     | <code>TrackedPoint[]</code>                       | Each point on this frame, in the order given to `track()`, for a points track.                                                                                                                                                                                                                                              | 0.1.0 |
 
 
 #### TrackedPoint
@@ -549,6 +599,15 @@ A point as fractions of the frame as displayed (after the video's rotation), fro
 | **`point`**   | <code>number</code>                                               | For `nothing-to-follow` on a points track: the index of the first point with nothing under it. Absent for a box. | 0.1.0 |
 
 
+#### FindAgainState
+
+| Prop          | Type                                                              | Description                                                                                                                                                     | Since |
+| ------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`on`**      | <code>boolean</code>                                              | True while the job finds the subject again, or will once it runs. False once it has turned find-again off: the track goes on, and a lost subject ends its side. | 0.3.0 |
+| **`off`**     | <code><a href="#findagainoffreason">FindAgainOffReason</a></code> | Why find-again is off. Only when `on` is false.                                                                                                                 | 0.3.0 |
+| **`message`** | <code>string</code>                                               | One line that says why. Only when `on` is false.                                                                                                                | 0.3.0 |
+
+
 #### JobOptions
 
 | Prop        | Type                | Description              | Since |
@@ -565,12 +624,13 @@ A point as fractions of the frame as displayed (after the video's rotation), fro
 
 #### TrackProgressEvent
 
-| Prop           | Type                                                    | Description         | Since |
-| -------------- | ------------------------------------------------------- | ------------------- | ----- |
-| **`jobId`**    | <code>string</code>                                     |                     | 0.1.0 |
-| **`state`**    | <code><a href="#trackjobstate">TrackJobState</a></code> |                     | 0.1.0 |
-| **`progress`** | <code>number</code>                                     | 0 to 1.             | 0.1.0 |
-| **`failure`**  | <code><a href="#trackfailure">TrackFailure</a></code>   | Only when `failed`. | 0.1.0 |
+| Prop            | Type                                                      | Description                                                                                                                               | Since |
+| --------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`jobId`**     | <code>string</code>                                       |                                                                                                                                           | 0.1.0 |
+| **`state`**     | <code><a href="#trackjobstate">TrackJobState</a></code>   |                                                                                                                                           | 0.1.0 |
+| **`progress`**  | <code>number</code>                                       | 0 to 1.                                                                                                                                   | 0.1.0 |
+| **`failure`**   | <code><a href="#trackfailure">TrackFailure</a></code>     | Only when `failed`.                                                                                                                       | 0.1.0 |
+| **`findAgain`** | <code><a href="#findagainstate">FindAgainState</a></code> | For a track asked for with `findAgain`, on `running` events: whether it finds the subject again, and why not once it has turned that off. | 0.3.0 |
 
 
 #### TrackRowsEvent
@@ -706,9 +766,13 @@ of its input. The conversion script writes all three into the model's metadata.
 #### TrackState
 
 - `tracked`: the subject was followed to this frame.
-- `lost`: the first sampled frame without the subject. It has no position, and no row follows
-  it on that side of the start frame.
-- `recovered`: reserved for a subject found again after it was lost. Not produced yet.
+- `lost`: the first sampled frame without the subject. It has no position. Without
+  `findAgain`, no row follows it on that side of the start frame. With it, no row follows
+  until a `recovered` row, and the frames between have no rows.
+- `recovered`: with `findAgain`, the first sampled frame where the detector found the subject
+  again after a `lost` row. Its box is the detection's, and the rows after it are `tracked`.
+  Going back from the start frame, the `recovered` row is the earlier one in time: its rows,
+  in time order, read `tracked`, `recovered`, a gap, `lost`.
 
 <code>'tracked' | 'lost' | 'recovered'</code>
 
@@ -722,6 +786,17 @@ of its input. The conversion script writes all three into the model's metadata.
 - `failed`: anything else. `message` says what.
 
 <code>'nothing-to-follow' | 'unreadable-video' | 'failed'</code>
+
+
+#### FindAgainOffReason
+
+- `no-detection-under-box`: the detector found nothing on the start frame that overlaps the
+  drawn box enough to take its label.
+- `model-unavailable`: Android, a job run after the app's process ended: the model's file is
+  gone or no longer loads.
+- `detector-failed`: a run of the detector failed. The path so far stands.
+
+<code>'no-detection-under-box' | 'model-unavailable' | 'detector-failed'</code>
 
 
 #### OutputType

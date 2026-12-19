@@ -20,16 +20,16 @@
 | `ios/CoreTests/` | A Swift package of symlinks that builds the core and its tests without Capacitor |
 | `test-vectors/` | Cases every platform runs: `refusals.json` (`track()`), `models.json` (`loadModel()`), `detect-refusals.json` and `yolox.json` (the decoder). All three unit suites read them |
 | `tools/` | `models.py`, which converts YOLOX checkpoints and fetches the test model, and its pinned requirements and tests |
-| `test-fixtures/object/` | The object clips for the model tests, made from one public-domain photograph by `make-clips.mjs` |
+| `test-fixtures/object/` | The object clips for the model tests, made from one public-domain photograph by `make-clips.mjs`, and the cover clips for find-again, made from two by `make-cover-clips.mjs` |
 | `example-app/` | A Capacitor app that draws a streamed track over the playing video |
 | `scripts/` | `build-in-app.mjs` and `test-ios-simulator.mjs` |
-| `docs/how-it-works.md` | How the tracker, a run, the jobs, the models and detection work on each platform, and why |
+| `docs/how-it-works.md` | How the tracker, a run, finding a subject again, the jobs, the models and detection work on each platform, and why |
 
 Both platforms hold the same tracker, and `docs/how-it-works.md` describes it. A code comment
 holds a constraint in one to three lines; how the tracker works and why goes on that page. A change
 to how a subject is followed, sampled or lost is made on both, with the same test on each side
 (`TrackRunTest.java` and `TrackRunTests.swift`, `KnownMotionTest.java` and
-`KnownMotionTests.swift`).
+`KnownMotionTests.swift`, `FindAgainTest.java` and `FindAgainTests.swift`).
 
 ## Commands
 
@@ -38,14 +38,15 @@ to how a subject is followed, sampled or lost is made on both, with the same tes
 | `npm run build` | `docgen`, `tsc`, `rollup` |
 | `npm run lint` / `npm run fmt` | ESLint, Prettier (TypeScript and Java) and SwiftLint; `fmt` fixes what it can |
 | `npm test` | Vitest: the web stub, the shared test vectors against the API's reasons, and the package's declared versions and permissions |
-| `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, the job files, the order of a job's events, a run's standing, the refusals, and the model checks, letterbox, decoder and benchmark |
-| `npm run test:ios` | XCTest on the Mac (`swift test`): the same suites in Swift, plus the frame reader on generated video files and the models in `models/ios/` on the object clips |
+| `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, find-again with scripted detections and the likeness, the job files, the order of a job's events, a run's standing, the refusals, and the model checks, letterbox, decoder and benchmark |
+| `npm run test:ios` | XCTest on the Mac (`swift test`): the same suites in Swift, plus the frame reader on generated video files and the models in `models/ios/` on the object clips and the cover clips |
 | `npm run verify` | Builds each platform: `verify:ios` (`xcodebuild`), `verify:android` (`./gradlew clean build test`), `verify:web` |
-| `npm run test:android:device` | The instrumented tests on a connected device or emulator: generated video files through `MediaCodec`, jobs through WorkManager, and the models in `models/android/` on the object clips |
+| `npm run test:android:device` | The instrumented tests on a connected device or emulator: generated video files through `MediaCodec`, jobs through WorkManager, and the models in `models/android/` on the object clips and the cover clips, find-again included |
 | `npm run models:check` | Converts a stand-in model with YOLOX's tensors and no checkpoint, compares both files' output with PyTorch's (`tools/test_models.py`), and puts it in `models/` and the example app |
 | `npm run models:fetch` | Downloads, checks and converts the test model into `models/` and the example app |
 | `npm run models:convert -- …` | Converts a YOLOX checkpoint; the README's "Converting a model" has the options |
 | `npm run fixtures:object` | Makes the object clips again from the photograph, with `ffmpeg` |
+| `npm run fixtures:cover` | Makes the cover clips and their true boxes again from the two photographs, with `ffmpeg` |
 | `npm run test:ios:simulator -- <UDID>` | The XCTest suite on a booted iOS simulator |
 | `npm run test:app -- <capacitor>` | Packs the plugin, installs it in a new app made by that Capacitor's CLI and builds the app. `<capacitor>` is `7`, `8` or an exact release; `--platforms android,ios-spm,ios-cocoapods` picks the builds |
 
@@ -88,6 +89,12 @@ A change to behaviour comes with a test that fails without it.
   run `npm run models:check` for the stand-in and `npm run models:fetch` for the test model
   first. A test whose model is missing is skipped and says so. With the test model, the chair of
   the object clip is found once, its centre within 5 % of the frame's width, in both clips.
+- Find-again's unit tests give `Follower` scripted detections over a generated cover scene
+  (`CoverScene`), so each check, loss, search and turn-off has a known answer. The model tests
+  track the cover clips with the test model and hold the path to the true boxes in
+  `cover.json` and `cover-pair.json`. `FindAgainOnDeviceTest` also runs a job in a process after
+  the one that took it, the model reloaded or gone, and logs how long the cover clip takes with
+  find-again on and off for the README's table, as `FindAgainModelTests` does on iOS.
 - A change to how a model is checked or its output decoded is added to `test-vectors/` first,
   then made on both platforms.
 - No test and no part of the plugin makes a network request. Only `tools/models.py fetch`

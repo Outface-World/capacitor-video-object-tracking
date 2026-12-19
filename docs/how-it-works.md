@@ -24,6 +24,11 @@ upright, so its coordinates are the picture as the player shows it. A 1080p fram
 
 Both are a `FrameReader`, which the tests replace with generated frames.
 
+A track with find-again also reads each frame's colour: the two chroma planes at half the
+brightness plane's size, turned like it, with the colour standard and range the decoder names
+(`LumaFrame`'s `cb`, `cr` and `matrix`). The detector and the likeness read them; the tracker does
+not.
+
 ## Optical flow
 
 `OpticalFlow` is pyramidal Lucas–Kanade: where a small patch of one frame went in the next. It is
@@ -99,6 +104,50 @@ to a listener in batches and returns the whole path.
   going back costs at most one piece past the loss, and a long clip is slower but never fails for
   its length. A piece also fits `bufferBytes`: footage too dense for it gets shorter pieces.
 - Frames are taken at up to 30 a second, counted from the start frame in both directions.
+
+## Finding a subject again
+
+`Follower` is one side of a track, frame by frame: the tracker, and with find-again the detector's
+checks while the subject is followed and its search once the subject is lost. `FindAgain` holds a
+track's detector, label, threshold, limit and the subject's likeness template, and turns
+find-again off for the rest of the job. Both platforms use the same constants.
+
+- **The label.** A detection brings its label. A drawn box takes the label of the start frame's
+  detection that overlaps it most at `LABEL_IOU` (0.3) or more, among detections of
+  `MIN_CONFIDENCE` (0.25), `detect()`'s default. With none, find-again is off
+  (`no-detection-under-box`) and the box is tracked as without it: refusing a box the tracker can
+  follow would be worse than following it without find-again.
+- **The checks.** The detector runs while the subject is followed, on the first sampled frame at
+  least `CHECK_US` (200 ms, less `CHECK_SLACK_US` for frame times that do not fall on it) after
+  its last run, counted either way from the start frame. A detection is on the box when the
+  centre of either lies in the other. `MISSES` (2) runs in a row with none of the label on the
+  box make that frame's row `lost`. One miss is not enough: the detector misses a subject on a
+  single frame now and then, and a lost row ends the stretch. The tracker's own loss still counts
+  as before. The tracker alone can follow a box onto a cover that slides over the subject, since
+  the cover's edge moves with it; the checks are what notice that.
+- **The search.** After a `lost` row the side reads on, running the detector every `CHECK_US`
+  of video, and makes no rows. Each detection of the label is scored against the template; the
+  best at or above the threshold starts a new tracker on the detection's box, with a row of state
+  `recovered` whose confidence is the likeness. A box with nothing to follow on that frame is not
+  taken. The side ends when the frame's distance in time from the `lost` row passes the limit, or
+  find-again goes off while the subject is lost.
+- **The likeness** (`Appearance`). A histogram of 8 brightness × 4 × 4 colour bins for each of
+  the box's top and bottom halves, each sample weighted by 1 − r² from the box's middle, so the
+  background in a loose box's corners counts little. Limited-range samples are stretched to full
+  range first. Two looks compare by the Bhattacharyya coefficient of each half, averaged. The
+  halves keep a player's shirt apart from their shorts; one histogram of the whole box scores a
+  red top over blue as a blue top over red. The template is a running mean of the looks the
+  checks took while the subject was followed and scored at or above the threshold, each weighted
+  at least `MIN_WEIGHT` (0.1), so it follows slow changes of light without forgetting the start.
+- **The threshold** (`DEFAULT_THRESHOLD`, 0.7) was set from the cover clips (below): the subject's
+  looks after the cover scored 0.917 and above, the other chair's 0.262 and below.
+- **Off.** `no-detection-under-box`, `model-unavailable` (Android: the model could not be loaded
+  again in a new process) and `detector-failed` (a run threw). A stopped track is not a failure.
+  Off is recorded with the job, so a run of the job that starts again stays off.
+
+`FindAgainTest` and `FindAgainTests` drive `Follower` with scripted detections over `CoverScene`,
+a generated scene with a subject that passes behind a cover. The model tests track the cover clips
+with the test model.
 
 ## Jobs on Android
 
@@ -180,6 +229,13 @@ process.
   reads its standing again under it, so a `cancel()` that arrives meanwhile stands, and so
   does a later run started meanwhile. In the process that took the request, a video that
   cannot be opened fails the job as unreadable.
+- **Find-again.** `TrackJobs.add` takes a hold on the model in `Models` and records, in
+  `<id>.find`, the model's id, the options that loaded it, the threshold, the limit and, for a
+  detection, its label; a drawn box's label is noted in `<id>.label` once the start frame gives
+  it. A worker in the process that holds the model uses it. A worker in a later process loads it
+  again from the recorded options, on a thread of its own, and closes it when the run ends; where
+  that fails, find-again is recorded off as `model-unavailable` and the track runs without it.
+  The hold is given up when the job ends or find-again turns off.
 - **Plugin instances.** An activity replaced in the same process loads a new plugin before the
   old one is destroyed. `TrackEvents.unlisten` clears the sink only when it is still the
   destroyed plugin's.
@@ -192,11 +248,21 @@ away from an app in the background, so a track running then is stopped and put b
 and starts again from the beginning when the app returns. A stopped or cancelled track never leaves
 part of a path.
 
+A track with find-again holds its model's detector from `track()` until the job ends, is cancelled
+or turns find-again off; the model is freed when the last holder lets it go. The label a drawn box
+takes is the current run's. Off stays off when the job starts again.
+
 ## Models
 
 `Models` holds the loaded models for the life of the process, by id, on both platforms. A model is
 loaded, checked, run and closed on a thread of its own (a serial queue on iOS), so calls on one
-model run one at a time in the order made, and a slow model holds up only its own calls.
+model run one at a time in the order made, and a slow model holds up only its own calls. A track's
+detector runs go through the same thread, so `detect()` and a track take turns.
+
+`unloadModel()` takes the model out of the list at once, so no later call finds its id. A track
+that finds again holds the model (`Models.hold` and `release` on Android; on iOS the job keeps the
+detector, which keeps the model), and the model is closed when it is unloaded and the last hold
+goes.
 
 - **Loading.** `LoadRequest` checks the options and `ModelDescription.resolve` merges the file's
   metadata with the `description` option, naming every field still missing. Android reads the
@@ -283,3 +349,13 @@ it is within 0.7 %. With no checkpoint, `npm run models:check` makes a
 stand-in with YOLOX's tensors and no training, which finds bright patches: the tests check that
 its detections lie on the cut-out and are the same in both clips, which tests the loading, the
 fit, the turn and the decoding without a trained model.
+
+The cover clips (`make-cover-clips.mjs`) move the chair along the top of the frame behind a striped
+panel and out again; `cover-pair.mp4` adds a second chair, an armchair, standing in view below the
+panel. `cover.json` and `cover-pair.json` give each frame's true box and whether the panel hides
+the chair. The tests hold the `lost` row to no later than 0.5 s after the chair is fully hidden
+and the `recovered` row to no later than 1 s after it is fully back, with the box's centre on the
+chair then and 1 s later. With the test model, on Android and iOS alike, going forwards the chair
+is lost at 3.0 s, 0.43 s before it is fully hidden, and found again at 5.4 s, 0.23 s before it is
+fully back; going back from beyond the panel it is found again and the armchair is never taken
+(`FindAgainOnDeviceTest`, `FindAgainModelTests`).

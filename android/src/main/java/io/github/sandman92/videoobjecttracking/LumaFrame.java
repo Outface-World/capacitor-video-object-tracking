@@ -3,8 +3,8 @@ package io.github.sandman92.videoobjecttracking;
 /**
  * One decoded frame's brightness, scaled down and turned upright, which is all the tracker looks
  * at. Row-major, one byte a pixel, {@code width × height}. A track that finds its subject again
- * also gets the frame's colour at the same size: blue and red difference planes of half the
- * width and height, rounded up.
+ * also gets the frame's colour, scaled and turned the same way: blue and red difference planes of
+ * half the width and height, rounded up.
  */
 final class LumaFrame {
 
