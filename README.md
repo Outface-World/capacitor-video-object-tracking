@@ -23,7 +23,7 @@ npx cap sync
 | Android | 7.0 (API 24) |
 | iOS | 15, with Swift Package Manager or CocoaPods |
 
-There is no web implementation: on the web `isAvailable()` resolves `{ available: false }` and the other methods reject with the code `UNAVAILABLE`.
+There is no web implementation: on the web `isAvailable()` resolves `{ available: false }` and `track()`, `getJob()` and `cancel()` reject with the code `UNAVAILABLE`.
 
 ## Usage
 
@@ -67,6 +67,17 @@ await VideoObjectTracking.cancel({ jobId });
 - **In the background.** On Android a job is WorkManager work: it carries on with the app in the background and outlives the app's process, and a job the system stops starts again from the start frame, up to three runs in all: stopped a third time, it fails. After the app's process ends, the system can hold the new process until the app is opened again; the job carries on then. A track over more than 60 s of footage runs as a foreground service with a notification, whose title is the `notificationTitle` option. On iOS jobs are held in memory: a job running when the app goes to the background is stopped and starts again from the start frame when the app returns, and jobs end with the process. A job is never `done` with part of a path.
 - **A `content://` video.** Android ends the access a picker gave to a URI with the app's process, unless the app keeps it. Where the URI offers that (the system photo picker, the document picker), the plugin keeps it from `track()` until the job ends, with `takePersistableUriPermission`, and then gives it up. Access the app had kept before `track()` is left alone: an app that needs the access after the job keeps it first. Where a URI's access cannot be kept and ends with the app's process, a job that has not finished is dropped at its next run: it sends `trackProgress` with the state `unknown`, and `getJob()` answers `unknown`.
 - **Streaming.** With `stream: true` the job sends `trackRows` events as it goes. A job that starts again sends its rows again with the next `run` number: drop the rows of earlier runs.
+- **Refusals.** `track()` rejects a request it cannot run at once, and no job is made. The error's `code` is one of these, checked in this order on every platform:
+  - `UNAVAILABLE`: the web.
+  - `invalid-options`: `video` or `startTimeMs` is missing, or a value is not a finite number.
+  - `network-url`: `video` is a URL other than `file://` or `content://`.
+  - `no-subject`: neither `box` nor `points`, or `points` is empty.
+  - `box-and-points`: both `box` and `points`.
+  - `too-many-points`: more than three points.
+  - `position-outside-frame`: the box or a point is not inside the frame (0 to 1), or the box has no width or height.
+  - `empty-range`: the range ends at or before its beginning.
+  - `start-outside-range`: `startTimeMs` is not inside the range.
+  - `range-outside-video`: the range begins before 0 or ends after the video.
 
 ## Android permissions
 
@@ -262,9 +273,9 @@ Remove every listener of this plugin.
 
 #### AvailableResult
 
-| Prop            | Type                 | Description                                                                         | Since |
-| --------------- | -------------------- | ----------------------------------------------------------------------------------- | ----- |
-| **`available`** | <code>boolean</code> | False on the web, where every other method is rejected with the code `UNAVAILABLE`. | 0.1.0 |
+| Prop            | Type                 | Description                                                                                      | Since |
+| --------------- | -------------------- | ------------------------------------------------------------------------------------------------ | ----- |
+| **`available`** | <code>boolean</code> | False on the web, where `track()`, `getJob()` and `cancel()` reject with the code `UNAVAILABLE`. | 0.1.0 |
 
 
 #### TrackResult
@@ -437,3 +448,7 @@ A point as fractions of the frame as displayed (after the video's rotation), fro
 <code>'nothing-to-follow' | 'unreadable-video' | 'failed'</code>
 
 </docgen-api>
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

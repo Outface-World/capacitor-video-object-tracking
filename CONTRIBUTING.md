@@ -34,6 +34,7 @@ to how a subject is followed, sampled or lost is made on both, with the same tes
 |---|---|
 | `npm run build` | `docgen`, `tsc`, `rollup` |
 | `npm run lint` / `npm run fmt` | ESLint, Prettier (TypeScript and Java) and SwiftLint; `fmt` fixes what it can |
+| `npm run typecheck` | `tsc --noEmit` over the source and over the tests |
 | `npm test` | Vitest: the web stub, the refusal table and the package's declared versions and permissions |
 | `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, the job files, the order of a job's events, a run's standing and the refusals |
 | `npm run test:ios` | XCTest on the Mac (`swift test`): the same suites in Swift, plus the frame reader on generated video files |
@@ -103,7 +104,7 @@ nobody has measured says `not measured`.
 ## The workflows
 
 - `ci.yml` runs on every pull request and on `main`, on GitHub's runners. `Checks` (macOS) builds,
-  lints, runs Vitest, JUnit and XCTest, and runs `npm run verify`. The `Capacitor 7 app` and
+  lints, typechecks, runs Vitest, JUnit and XCTest, and runs `npm run verify`. The `Capacitor 7 app` and
   `Capacitor 8 app` jobs run `npm run test:app` for Android (Linux) and for iOS with Swift Package
   Manager and with CocoaPods (macOS). `Workflow checks` runs zizmor and actionlint. `Verify` passes
   when every other job has.
@@ -115,9 +116,11 @@ nobody has measured says `not measured`.
 1. Set the version in `package.json` and date its entry in `CHANGELOG.md` (`## X.Y.Z (YYYY-MM-DD)`).
 2. Merge to `main`.
 3. Publish a GitHub release tagged `vX.Y.Z` on that commit. `release.yml` checks the tag, the
-   version and the changelog, runs the lint, the three unit suites and the iOS build, and runs
-   `npm publish`. A release marked pre-release is published under the `next` dist-tag.
-4. Running `Release` by hand does the same checks and ends in `npm publish --dry-run`.
+   version and the changelog, runs ESLint and Prettier (not SwiftLint), the typecheck, Vitest,
+   the build, JUnit, XCTest and the iOS build, and runs `npm publish`. A release marked
+   pre-release is published under the `next` dist-tag.
+4. Running `Release` by hand does the same checks less the tag and ends in
+   `npm publish --dry-run`.
 
 One-time npm setup: the package's trusted publisher on npmjs.com names this repository and
 `release.yml`. `npm publish --provenance` needs the repository to be public.

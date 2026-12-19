@@ -74,7 +74,7 @@ export interface VideoObjectTrackingPlugin {
 
 export interface AvailableResult {
   /**
-   * False on the web, where every other method is rejected with the code `UNAVAILABLE`.
+   * False on the web, where `track()`, `getJob()` and `cancel()` reject with the code `UNAVAILABLE`.
    *
    * @since 0.1.0
    */
@@ -402,7 +402,7 @@ export interface TrackFailure {
 /**
  * The `code` of the error `track()` rejects with, checked in this order on every platform:
  *
- * - `UNAVAILABLE`: the web. Every method but `isAvailable()` rejects with it there.
+ * - `UNAVAILABLE`: the web, where `track()`, `getJob()` and `cancel()` reject with it.
  * - `invalid-options`: `video` or `startTimeMs` is missing, or a value is not a finite number.
  * - `network-url`: `video` is a URL other than `file://` or `content://`.
  * - `no-subject`: neither `box` nor `points`, or `points` is empty.
