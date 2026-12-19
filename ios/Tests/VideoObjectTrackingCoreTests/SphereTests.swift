@@ -232,6 +232,50 @@ final class SphereTests: XCTestCase {
         try follows("underfoot", from: 45)
     }
 
+    /// How far outside a row's box of the frame a corner of the card may lie on the path near the
+    /// point overhead, degrees: the box keeps its drawn shape while the view is upright, and the card
+    /// leans in an upright view away from its middle, most near the poles.
+    static let nearPoleBoxSlack = 4.5
+
+    /// Whether `d` lies in `box` of the frame, `x + width` perhaps past 1, to within `slackDeg`.
+    private static func inside(_ box: [Float], _ d: Direction, _ slackDeg: Double) -> Bool {
+        let pitch = Sphere.pitch(d)
+        let top = 90 - 180 * Double(box[1]), bottom = 90 - 180 * Double(box[1] + box[3])
+        if pitch > top + slackDeg || pitch < bottom - slackDeg { return false }
+        var from = (Sphere.yaw(d) + 180) / 360 - Double(box[0])
+        from -= from.rounded(.down)
+        let slack = slackDeg / 360 / max(1e-6, cos(pitch * Sphere.rad))
+        return from <= Double(box[2]) + slack || from >= 1 - slack
+    }
+
+    func testATallBoxTurnsWithTheViewOnAPathThatPassesNearThePointOverhead() throws {
+        // Where the view turns the shortest way the card turns in it, and the box with it.
+        let scene = SphereScene()
+        for start in [0, scene.frames - 1] {
+            let box = scene.box(start)
+            let rows = try TrackRun(open: { scene }, subject: .box(x: box[0], y: box[1], width: box[2], height: box[3]),
+                                    seedUs: scene.timeUs(start), startUs: 0, endUs: .max, sphere: true).run(TrackRun.Listener()).rows
+            XCTAssertEqual(rows.count, scene.frames, "one row a frame, both ways from frame \(start)")
+            var worst = 0.0
+            for row in rows {
+                let at = "near the pole from frame \(start) at \(row.timeUs) us"
+                XCTAssertTrue(row.anyTracked, "lost: \(at)")
+                let sphere = try XCTUnwrap(row.sphere, at)
+                let frame = Int((Double(row.timeUs) * SphereScene.fps / 1e6).rounded())
+                let found = Sphere.direction(yaw: sphere[0], pitch: sphere[1])
+                let off = Sphere.angle(scene.centre(frame), found)
+                worst = max(worst, off)
+                XCTAssertLessThanOrEqual(off, Self.directionBound, at)
+                for corner in scene.corners(frame) {
+                    XCTAssertLessThanOrEqual(Sphere.angle(found, corner) - sphere[2] / 2, Self.holdSlack, "a corner outside the field of view: \(at)")
+                    XCTAssertTrue(Self.inside(row.values, corner, Self.nearPoleBoxSlack), "a corner outside the row's box: \(at)")
+                }
+                XCTAssertLessThanOrEqual(sphere[2], Self.fovBound * scene.sizeDeg, "field of view \(sphere[2])°: \(at)")
+            }
+            print("SphereTests near the pole from frame \(start): worst \(worst)°")
+        }
+    }
+
     func testRowsCarryTheDirectionAndALostRowNone() throws {
         let lost = TrackRow(timeUs: 0, isBox: true, values: [0, 0, 0, 0], tracked: [false], confidence: 0, sphere: nil).json
         XCTAssertEqual(lost["state"] as? String, "lost")
