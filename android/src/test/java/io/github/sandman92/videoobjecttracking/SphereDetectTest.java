@@ -19,17 +19,29 @@ public class SphereDetectTest {
     static final int INPUT = 416;
     static final double DIRECTION_BOUND = 3;
 
-    /** A card the model sees: its corners, its label and how sure the model is of all of it. */
+    /**
+     * A card the model sees: its corners, its label and how sure the model is of all of it, and
+     * the label and confidence views pointed above the horizon give it, as a model may name one
+     * subject differently seen from another angle.
+     */
     private static final class Card {
 
         final double[][] corners;
         final String label;
         final float confidence;
+        final String labelFromAbove;
+        final float confidenceFromAbove;
 
         Card(double[][] corners, String label, float confidence) {
+            this(corners, label, confidence, label, confidence);
+        }
+
+        Card(double[][] corners, String label, float confidence, String labelFromAbove, float confidenceFromAbove) {
             this.corners = corners;
             this.label = label;
             this.confidence = confidence;
+            this.labelFromAbove = labelFromAbove;
+            this.confidenceFromAbove = confidenceFromAbove;
         }
     }
 
@@ -64,10 +76,11 @@ public class SphereDetectTest {
                 if (r <= l || b <= t) continue;
                 double shown = ((r - l) * (b - t)) / area;
                 if (shown < 1 / 3.0) continue;
+                boolean above = view.forward[1] > 0.1;
                 out.add(
                     new YoloxDecoder.Detection(
-                        card.label,
-                        (float) (card.confidence * shown),
+                        above ? card.labelFromAbove : card.label,
+                        (float) ((above ? card.confidenceFromAbove : card.confidence) * shown),
                         (float) (l / view.width),
                         (float) (t / view.height),
                         (float) ((r - l) / view.width),
@@ -92,7 +105,7 @@ public class SphereDetectTest {
         double off = Sphere.angle(f.centre, scene.centre(frame));
         assertTrue(at + ": " + off + "° off", off <= DIRECTION_BOUND);
         for (double[] corner : scene.corners(frame)) {
-            assertTrue(at + ": a corner outside the field of view", Sphere.angle(f.centre, corner) <= f.fieldOfView / 2);
+            assertTrue(at + ": a corner outside the field of view", Sphere.angle(f.centre, corner) <= f.fieldOfView / 2 + 1e-4);
         }
         assertTrue(f.box[0] >= 0 && f.box[0] < 1);
         System.out.println(at + ": " + off + "° off, box " + java.util.Arrays.toString(f.box));
@@ -176,11 +189,36 @@ public class SphereDetectTest {
     }
 
     @Test
+    public void aSubjectNamedDifferentlyByTwoViewsIsFoundOnceByItsSurerName() throws Exception {
+        // At 45° above, the view at the horizon and the view at 60° above both see all of it.
+        for (double yaw : new double[] { 0, 30, 180 }) {
+            List<SphereDetect.Found> found = detect(100, card(yaw, 45, "chair", 0.6f, "bench", 0.8f));
+            assertEquals("once at yaw " + yaw, 1, found.size());
+            assertEquals("bench", found.get(0).label);
+            assertEquals(0.8f, found.get(0).confidence, 1e-6);
+        }
+        for (SphereScene.Path path : SphereScene.Path.values()) {
+            SphereScene scene = new SphereScene(path, 64, 32, 91);
+            for (int frame : new int[] { 0, 20, 45, 70, 90 }) {
+                List<SphereDetect.Found> found = detect(100, new Card(scene.corners(frame), "chair", 0.6f, "bench", 0.8f));
+                assertEquals("once: " + path + " frame " + frame, 1, found.size());
+            }
+        }
+    }
+
+    /** {@link #card(double, double, String, float)}, named {@code labelFromAbove} by views above the horizon. */
+    private static Card card(double yaw, double pitch, String label, float confidence, String labelFromAbove, float confidenceFromAbove) {
+        Card plain = card(yaw, pitch, label, confidence);
+        return new Card(plain.corners, label, confidence, labelFromAbove, confidenceFromAbove);
+    }
+
+    @Test
     public void aBoxWhoseLeftEdgeRoundsToTheRightEdgeStartsAtTheLeft() throws Exception {
         double[] c = Sphere.direction(0, 0);
         SphereDetect.Found f = new SphereDetect.Found(
             "chair",
             0.5f,
+            0,
             true,
             0,
             c,

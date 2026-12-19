@@ -37,9 +37,13 @@ final class SphereDetect {
     };
     /** A box nearer a view's edge than this, input pixels, is cut by it: another view may hold all of it. */
     static final double EDGE_PX = 2;
-    /** Two boxes of one label overlapping more than this, or of any labels more than {@link YoloxDecoder#ANY_LABEL_IOU}, are one subject. */
+    /**
+     * Two boxes overlapping more than this are one subject: of one label, or seen in different
+     * views, where the model may name one subject differently. Two boxes of different labels in one
+     * view are one only past {@link YoloxDecoder#ANY_LABEL_IOU}, as on flat video.
+     */
     static final double SAME_LABEL_IOU = YoloxDecoder.SAME_LABEL_IOU;
-    /** Or of one label, where this much of the smaller lies in the larger. */
+    /** Or where this much of the smaller lies in the larger. */
     static final double SAME_LABEL_INSIDE = 0.7;
     /**
      * Or this much, where a view's edge cuts one of them: the box round a cut piece near a view's
@@ -52,6 +56,8 @@ final class SphereDetect {
 
         final String label;
         final float confidence;
+        /** Which of the views it was seen in. */
+        final int view;
         /** Whether the view it was seen in holds all of it. */
         final boolean whole;
         /** How far its centre is from the middle of the view it was seen in, degrees. */
@@ -66,6 +72,7 @@ final class SphereDetect {
         Found(
             String label,
             float confidence,
+            int view,
             boolean whole,
             double offAxis,
             double[] centre,
@@ -75,6 +82,7 @@ final class SphereDetect {
         ) {
             this.label = label;
             this.confidence = confidence;
+            this.view = view;
             this.whole = whole;
             this.offAxis = offAxis;
             this.centre = centre;
@@ -83,9 +91,9 @@ final class SphereDetect {
             this.fieldOfView = fieldOfView;
         }
 
-        /** The same, with {@code confidence}. */
-        Found withConfidence(float confidence) {
-            return new Found(label, confidence, whole, offAxis, centre, outline, box, fieldOfView);
+        /** The same, named {@code label} with {@code confidence}. */
+        Found named(String label, float confidence) {
+            return new Found(label, confidence, view, whole, offAxis, centre, outline, box, fieldOfView);
         }
 
         /**
@@ -148,14 +156,14 @@ final class SphereDetect {
      */
     static List<Found> detect(List<Sphere.View> views, Model model, int maxResults) throws Exception {
         List<Found> all = new ArrayList<>();
-        for (Sphere.View view : views) {
-            for (YoloxDecoder.Detection d : model.run(view)) all.add(found(view, d));
+        for (int v = 0; v < views.size(); v++) {
+            for (YoloxDecoder.Detection d : model.run(views.get(v))) all.add(found(views.get(v), v, d));
         }
         return merge(all, maxResults);
     }
 
-    /** A detection in {@code view}, its box in fractions of the view, on the sphere. */
-    static Found found(Sphere.View view, YoloxDecoder.Detection d) {
+    /** A detection in {@code view}, the {@code index}th, its box in fractions of the view, on the sphere. */
+    static Found found(Sphere.View view, int index, YoloxDecoder.Detection d) {
         double x0 = d.x * view.width;
         double y0 = d.y * view.height;
         double w = d.width * view.width;
@@ -169,6 +177,7 @@ final class SphereDetect {
         return new Found(
             d.label,
             d.confidence,
+            index,
             whole,
             Sphere.angle(centre, view.forward),
             centre,
@@ -180,15 +189,15 @@ final class SphereDetect {
 
     /**
      * Each subject once: whole detections first, then nearest their view's middle, each joining the
-     * first earlier one it matches; the first of a group stands for it with the group's highest
-     * confidence. How-it-works → "Merging".
+     * first earlier one it matches; the first of a group stands for it, with the label and
+     * confidence of the group's most confident. How-it-works → "Merging".
      */
     static List<Found> merge(List<Found> all, int maxResults) {
         List<Found> order = new ArrayList<>(all);
         order.sort((a, b) -> a.whole != b.whole ? (a.whole ? -1 : 1) : Double.compare(a.offAxis, b.offAxis));
         int n = order.size();
         int[] group = new int[n];
-        float[] best = new float[n];
+        int[] best = new int[n];
         List<Integer> kept = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             group[i] = i;
@@ -199,11 +208,15 @@ final class SphereDetect {
                     break;
                 }
             }
-            if (group[i] == i) kept.add(i);
-            best[group[i]] = Math.max(best[group[i]], order.get(i).confidence);
+            if (group[i] == i) {
+                kept.add(i);
+                best[i] = i;
+            } else if (order.get(i).confidence > order.get(best[group[i]]).confidence) {
+                best[group[i]] = i;
+            }
         }
         List<Found> out = new ArrayList<>(kept.size());
-        for (int i : kept) out.add(order.get(i).withConfidence(best[i]));
+        for (int i : kept) out.add(order.get(i).named(order.get(best[i]).label, order.get(best[i]).confidence));
         out.sort((a, b) -> Float.compare(b.confidence, a.confidence));
         return out.size() > maxResults ? new ArrayList<>(out.subList(0, maxResults)) : out;
     }
@@ -224,7 +237,7 @@ final class SphereDetect {
         double areaQ = (q[2] - q[0]) * (q[3] - q[1]);
         double iou = overlap / (areaP + areaQ - overlap);
         if (iou > YoloxDecoder.ANY_LABEL_IOU) return true;
-        if (!a.label.equals(b.label)) return false;
+        if (a.view == b.view && !a.label.equals(b.label)) return false;
         if (iou > SAME_LABEL_IOU) return true;
         return overlap > (a.whole && b.whole ? SAME_LABEL_INSIDE : CUT_INSIDE) * Math.min(areaP, areaQ);
     }

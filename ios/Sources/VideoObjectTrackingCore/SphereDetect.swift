@@ -13,7 +13,10 @@ enum SphereDetect {
                                             (0, 60), (90, 60), (180, 60), (-90, 60), (0, -60), (90, -60), (180, -60), (-90, -60)]
     /// A box nearer a view's edge than this, input pixels, is cut by it: another view may hold all of it.
     static let edgePx = 2.0
-    /// Or of one label, where this much of the smaller lies in the larger.
+    /// Two boxes overlapping more than `YoloxDecoder.sameLabelIoU`, or where this much of the
+    /// smaller lies in the larger, are one subject: of one label, or seen in different views, where
+    /// the model may name one subject differently. Two boxes of different labels in one view are
+    /// one only past `YoloxDecoder.anyLabelIoU`, as on flat video.
     static let sameLabelInside = 0.7
     /// Or this much, where a view's edge cuts one of them: the box round a cut piece near a view's
     /// edge, where the view stretches most, holds background the subject's box does not.
@@ -25,6 +28,8 @@ enum SphereDetect {
     struct Found {
         let label: String
         let confidence: Float
+        /// Which of the views it was seen in.
+        let view: Int
         /// Whether the view it was seen in holds all of it.
         let whole: Bool
         /// How far its centre is from the middle of the view it was seen in, degrees.
@@ -70,14 +75,14 @@ enum SphereDetect {
     /// and decodes, keeping only the labels and confidence asked for.
     static func detect(_ views: [Sphere.View], maxResults: Int, _ model: (Sphere.View) throws -> [Detection]) rethrows -> [Found] {
         var all: [Found] = []
-        for view in views {
-            for d in try model(view) { all.append(found(view, d)) }
+        for (index, view) in views.enumerated() {
+            for d in try model(view) { all.append(found(view, index, d)) }
         }
         return merge(all, maxResults: maxResults)
     }
 
-    /// A detection in `view`, its box in fractions of the view, on the sphere.
-    static func found(_ view: Sphere.View, _ d: Detection) -> Found {
+    /// A detection in `view`, the `index`th, its box in fractions of the view, on the sphere.
+    static func found(_ view: Sphere.View, _ index: Int, _ d: Detection) -> Found {
         let x0 = Double(d.x) * Double(view.width)
         let y0 = Double(d.y) * Double(view.height)
         let w = Double(d.width) * Double(view.width)
@@ -88,14 +93,14 @@ enum SphereDetect {
         let whole = x0 > edgePx && y0 > edgePx && x0 + w < Double(view.width) - edgePx && y0 + h < Double(view.height) - edgePx
         let outline = Sphere.outline(view, cx, cy, w, h)
         let centre = Sphere.middle(outline, from: view.ray(cx, cy))
-        return Found(label: d.label, confidence: d.confidence, whole: whole, offAxis: Sphere.angle(centre, view.forward),
+        return Found(label: d.label, confidence: d.confidence, view: index, whole: whole, offAxis: Sphere.angle(centre, view.forward),
                      centre: centre, outline: outline,
                      box: Sphere.frameBox(view, cx, cy, w, h), fieldOfView: Sphere.boxFieldOfView(centre, view, cx, cy, w, h))
     }
 
     /// Each subject once: whole detections first, then nearest their view's middle, each joining the
-    /// first earlier one it matches; the first of a group stands for it with the group's highest
-    /// confidence. How-it-works → "Merging".
+    /// first earlier one it matches; the first of a group stands for it, with the label and
+    /// confidence of the group's most confident. How-it-works → "Merging".
     static func merge(_ all: [Found], maxResults: Int) -> [Found] {
         let order = all.enumerated().sorted { a, b in
             if a.element.whole != b.element.whole { return a.element.whole }
@@ -103,18 +108,21 @@ enum SphereDetect {
             return a.offset < b.offset
         }.map(\.element)
         var group = Array(order.indices)
-        var best = [Float](repeating: 0, count: order.count)
+        var best = Array(order.indices)
         var kept: [Int] = []
         for i in order.indices {
             // Against the ones dropped too: a piece another view cut off a dropped box is that subject.
             if let j = order[..<i].indices.first(where: { same(order[i], order[$0]) }) { group[i] = group[j] }
-            if group[i] == i { kept.append(i) }
-            best[group[i]] = max(best[group[i]], order[i].confidence)
+            if group[i] == i {
+                kept.append(i)
+            } else if order[i].confidence > order[best[group[i]]].confidence {
+                best[group[i]] = i
+            }
         }
         let out = kept.map { i -> Found in
-            let f = order[i]
-            return Found(label: f.label, confidence: best[i], whole: f.whole, offAxis: f.offAxis, centre: f.centre,
-                         outline: f.outline, box: f.box, fieldOfView: f.fieldOfView)
+            let f = order[i], named = order[best[i]]
+            return Found(label: named.label, confidence: named.confidence, view: f.view, whole: f.whole, offAxis: f.offAxis,
+                         centre: f.centre, outline: f.outline, box: f.box, fieldOfView: f.fieldOfView)
         }
         let sorted = out.enumerated().sorted { a, b in
             a.element.confidence != b.element.confidence ? a.element.confidence > b.element.confidence : a.offset < b.offset
@@ -136,7 +144,7 @@ enum SphereDetect {
         let areaQ = (q[2] - q[0]) * (q[3] - q[1])
         let iou = overlap / (areaP + areaQ - overlap)
         if iou > Double(YoloxDecoder.anyLabelIoU) { return true }
-        if a.label != b.label { return false }
+        if a.view == b.view && a.label != b.label { return false }
         if iou > Double(YoloxDecoder.sameLabelIoU) { return true }
         return overlap > (a.whole && b.whole ? sameLabelInside : cutInside) * min(areaP, areaQ)
     }
