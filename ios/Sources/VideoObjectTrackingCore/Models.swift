@@ -298,6 +298,26 @@ public final class Models {
         return ["timeMs": Double(frame.timeUs) / 1000, "detections": found.map(\.json)]
     }
 
+    /// The model as a track's detector: each run takes its turn on the model's queue with
+    /// `detect()`'s. The detector holds the model, so a track keeps it after `remove`.
+    static func detector(_ model: Loaded) -> FindAgain.Detector {
+        { frame, label in try model.queue.sync { try detect(model, frame, label: label) } }
+    }
+
+    /// One tracking frame through `model`: the detections of `label`, or of every label for nil.
+    /// Run it on the model's queue.
+    static func detect(_ model: Loaded, _ frame: LumaFrame, label: String?) throws -> [Detection] {
+        Letterbox.fill(frame, width: model.layout.width, height: model.layout.height,
+                       channelsFirst: model.layout.channelsFirst, out: &model.input)
+        try model.runner.run(model.input, &model.output)
+        let labels = model.description.labels
+        return YoloxDecoder.decode(model.output, layout: model.layout, labels: labels, frameWidth: frame.width,
+                                   frameHeight: frame.height,
+                                   YoloxDecoder.Options(keep: label.map { only in labels.map { $0 == only } },
+                                                        minConfidence: FindAgain.minConfidence,
+                                                        maxResults: YoloxDecoder.defaultMaxResults))
+    }
+
     /// The model alone on generated input. Run it on the model's queue.
     public func benchmark(_ model: Loaded) throws -> [String: Any] {
         let result = try Benchmark.run(model.runner, input: &model.input, output: &model.output)

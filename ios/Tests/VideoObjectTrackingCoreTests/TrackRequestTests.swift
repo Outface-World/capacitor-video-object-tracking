@@ -23,8 +23,9 @@ final class TrackRequestTests: XCTestCase {
             let options = try XCTUnwrap(item["options"] as? [String: Any], name)
             let duration = item["durationMs"] as? Double
             let expected = item["code"] as? String
+            let models = item["models"] as? [String] ?? []
             do {
-                _ = try TrackRequest(options) { _ in duration }
+                _ = try TrackRequest(options, models: { models.contains($0) }, durationMs: { _ in duration })
                 XCTAssertNil(expected, "\(name): accepted, expected \(expected ?? "")")
             } catch let refusal as Refusal {
                 XCTAssertEqual(refusal.code, expected, "\(name): \(refusal.message)")
@@ -68,5 +69,21 @@ final class TrackRequestTests: XCTestCase {
         let drawn = try TrackRequest(["video": "/data/clip.mp4", "startTimeMs": 0,
                                       "box": ["x": 0.25, "y": 0.5, "width": 0.125, "height": 0.25]]) { _ in 10_000 }
         XCTAssertNil(drawn.label)
+    }
+
+    func testFindAgainIsReadWithItsDefaults() throws {
+        let box: [String: Any] = ["x": 0.25, "y": 0.5, "width": 0.125, "height": 0.25]
+        let plain = try TrackRequest(["video": "/data/clip.mp4", "startTimeMs": 0, "box": box]) { _ in 10_000 }
+        XCTAssertNil(plain.findAgainModelId)
+        let found = try TrackRequest(["video": "/data/clip.mp4", "startTimeMs": 0, "box": box, "findAgain": ["modelId": "m1"]],
+                                     models: { $0 == "m1" }, durationMs: { _ in 10_000 })
+        XCTAssertEqual(found.findAgainModelId, "m1")
+        XCTAssertEqual(found.threshold, FindAgain.defaultThreshold)
+        XCTAssertEqual(found.maxGapUs, .max)
+        let limited = try TrackRequest(["video": "/data/clip.mp4", "startTimeMs": 0, "box": box,
+                                        "findAgain": ["modelId": "m1", "threshold": 0.5, "maxGapMs": 1500]],
+                                       models: { $0 == "m1" }, durationMs: { _ in 10_000 })
+        XCTAssertEqual(limited.threshold, 0.5)
+        XCTAssertEqual(limited.maxGapUs, 1_500_000)
     }
 }

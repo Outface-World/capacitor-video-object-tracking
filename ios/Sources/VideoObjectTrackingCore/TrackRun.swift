@@ -55,6 +55,19 @@ final class TrackRun {
         /// The next rows of one side, in the order they were tracked: forwards (true) in time
         /// order with the start frame's row first, backwards latest first.
         var rows: (Bool, [TrackRow]) -> Void = { _, _ in }
+        /// With find-again, for a drawn box: the label the start frame's detections give it.
+        var label: (String) -> Void = { _ in }
+        /// Find-again is off for the rest of the track, and why.
+        var findAgainOff: (_ reason: String, _ message: String) -> Void = { _, _ in }
+    }
+
+    /// What finds the subject again, and how.
+    struct FindAgainSettings {
+        let detector: FindAgain.Detector
+        /// Nil for a drawn box: the start frame gives it.
+        let label: String?
+        let threshold: Float
+        let maxGapUs: Int64
     }
 
     private let open: () throws -> FrameReader
@@ -63,6 +76,8 @@ final class TrackRun {
     private let requestedStartUs: Int64
     private let requestedEndUs: Int64
     private let bufferBytes: Int
+    /// Nil for a track without find-again.
+    private let findAgain: FindAgainSettings?
 
     /// What was tracked, for the log.
     private(set) var width = 0
@@ -71,11 +86,13 @@ final class TrackRun {
     private(set) var startUs: Int64 = 0
     private(set) var endUs: Int64 = 0
 
-    /// `seedUs`: the start time. `endUs`: `Int64.max` for a range with no end.
+    /// `seedUs`: the start time. `endUs`: `Int64.max` for a range with no end. `findAgain`: find
+    /// the subject again after it is lost, for a box only.
     init(open: @escaping () throws -> FrameReader, subject: TrackSubject, seedUs: Int64, startUs: Int64, endUs: Int64,
-         bufferBytes: Int = TrackRun.bufferBytes) {
+         bufferBytes: Int = TrackRun.bufferBytes, findAgain: FindAgainSettings? = nil) {
         self.open = open
         self.subject = subject
+        if case .box = subject { self.findAgain = findAgain } else { self.findAgain = nil }
         self.seedUs = seedUs
         requestedStartUs = startUs
         requestedEndUs = endUs
@@ -114,18 +131,25 @@ final class TrackRun {
         if listener.stopped() { throw TrackStopped() }
         let seed = FlowPyramid(seedFrame)
         let forward = try followable(seed)
+        let find = findAgain.map { settings in
+            FindAgain(detector: settings.detector, label: settings.label, threshold: settings.threshold,
+                      maxGapUs: settings.maxGapUs,
+                      listener: FindAgain.Listener(stopped: listener.stopped, label: listener.label, off: listener.findAgainOff))
+        }
+        if let find = find, case let .box(x, y, width, height) = subject { find.start(seedFrame, [x, y, width, height]) }
+        if listener.stopped() { throw TrackStopped() }
         var path = TrackPath(startUs: seedPts)
         let total = max(1, Double(seedPts - startUs) + Double(endUs - seedPts))
 
         // Forwards, streamed, thinned from the start frame.
         var batcher = Batcher(forward: true)
         batcher.add(TrackRow(forward, timeUs: seedPts), to: &path, listener)
+        let ahead = Follower(forward, seedUs: seedPts, find: find)
         if endUs >= seedPts + Self.minGapUs {
             try frames.read(fromUs: seedPts + Self.minGapUs, toUs: endUs, minGapUs: Self.minGapUs) { frame in
-                let on = forward.step(FlowPyramid(frame))
-                batcher.add(TrackRow(forward, timeUs: frame.timeUs), to: &path, listener)
+                if let row = ahead.step(frame) { batcher.add(row, to: &path, listener) }
                 listener.progress(Double(frame.timeUs - seedPts) / total)
-                return on && !listener.stopped()
+                return ahead.goesOn && !listener.stopped()
             }
         }
         if listener.stopped() { throw TrackStopped() }
@@ -133,23 +157,22 @@ final class TrackRun {
         let forwardShare = Double(endUs - seedPts) / total
         listener.progress(forwardShare)
 
-        try runBackward(frames, seed, into: &path, listener) { forwardShare + Double($0) / total }
+        let back = Follower(SubjectTracker(seed, subject), seedUs: seedPts, find: find)
+        try runBackward(frames, back, frameBytes: seedFrame.bytes, into: &path, listener) { forwardShare + Double($0) / total }
         return path
     }
 
     /// Backwards, a piece at a time, each walked in reverse. Samples are counted from the start
     /// frame: each at least `minGapUs` before the last.
-    private func runBackward(_ frames: FrameReader, _ seed: FlowPyramid, into path: inout TrackPath, _ listener: Listener,
-                             progress: (Int64) -> Double) throws {
-        let back = SubjectTracker(seed, subject)
+    private func runBackward(_ frames: FrameReader, _ back: Follower, frameBytes: Int, into path: inout TrackPath,
+                             _ listener: Listener, progress: (Int64) -> Double) throws {
         var batcher = Batcher(forward: false)
-        let fits = max(2, bufferBytes / max(1, width * height))
+        let fits = max(2, bufferBytes / max(1, frameBytes))
         // Assuming 30 frames a second until a piece shows otherwise.
         var pieceUs = max(Self.minGapUs, min(Self.pieceUs, Int64(min(fits, 1_000_000)) * Self.minGapUs))
         var kept = seedPts
         var pieceEnd = seedPts - 1
-        var following = true
-        while following && pieceEnd >= startUs {
+        while back.goesOn && pieceEnd >= startUs {
             let pieceStart = max(startUs, pieceEnd - pieceUs + 1)
             let (before, full) = try readPiece(frames, from: pieceStart, to: pieceEnd, fits: fits, listener)
             if full {
@@ -160,11 +183,10 @@ final class TrackRun {
                 if pieceUs < 1 { throw Unreadable("frames too dense to read back") }
                 continue
             }
-            for frame in before.reversed() where following {
+            for frame in before.reversed() where back.goesOn {
                 if kept - frame.timeUs < Self.minGapUs { continue }
                 kept = frame.timeUs
-                following = back.step(FlowPyramid(frame))
-                batcher.add(TrackRow(back, timeUs: frame.timeUs), to: &path, listener)
+                if let row = back.step(frame) { batcher.add(row, to: &path, listener) }
                 listener.progress(progress(seedPts - frame.timeUs))
                 if listener.stopped() { throw TrackStopped() }
             }

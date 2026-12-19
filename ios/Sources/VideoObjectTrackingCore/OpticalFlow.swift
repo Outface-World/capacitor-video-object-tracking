@@ -1,19 +1,43 @@
 import Foundation
 
-/// One frame's brightness as shown (rotation applied), row-major, one byte a pixel.
+/// One frame's brightness as shown (rotation applied), row-major, one byte a pixel. A track that
+/// finds its subject again also gets the frame's colour at the same size: blue and red difference
+/// planes of half the width and height, rounded up.
 public struct LumaFrame {
     public let width: Int
     public let height: Int
     public let pixels: [UInt8]
     /// Presentation time, microseconds.
     public let timeUs: Int64
+    /// Nil for brightness alone.
+    public let cb: [UInt8]?
+    public let cr: [UInt8]?
+    /// How the planes become RGB; nil for brightness alone.
+    let matrix: Letterbox.Matrix?
 
     public init(width: Int, height: Int, pixels: [UInt8], timeUs: Int64) {
+        self.init(width: width, height: height, pixels: pixels, timeUs: timeUs, cb: nil, cr: nil, matrix: nil)
+    }
+
+    init(width: Int, height: Int, pixels: [UInt8], timeUs: Int64, cb: [UInt8]?, cr: [UInt8]?, matrix: Letterbox.Matrix?) {
+        precondition(pixels.count == width * height, "size")
+        precondition(cb == nil || (cr?.count == cb?.count && cb?.count == Self.chromaWidth(width) * Self.chromaHeight(height)),
+                     "chroma size")
         self.width = width
         self.height = height
         self.pixels = pixels
         self.timeUs = timeUs
+        self.cb = cb
+        self.cr = cr
+        self.matrix = matrix
     }
+
+    static func chromaWidth(_ width: Int) -> Int { (width + 1) / 2 }
+
+    static func chromaHeight(_ height: Int) -> Int { (height + 1) / 2 }
+
+    /// Bytes held: what a backwards piece counts against its memory.
+    var bytes: Int { pixels.count + 2 * (cb?.count ?? 0) }
 }
 
 /// Pyramidal Lucas–Kanade optical flow over a frame's brightness: the same levels, iterations and

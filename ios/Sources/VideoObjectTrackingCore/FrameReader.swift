@@ -47,7 +47,7 @@ enum Turn {
 }
 
 /// A video file's frames through `AVAssetReader`, scaled by the decoder to 360 px on the short
-/// side and turned the way the video is shown.
+/// side and turned the way the video is shown, with their colour for a track that finds again.
 public final class VideoFrames: FrameReader {
     static let shortSide = 360
     /// How much earlier than asked a read starts: a frame already showing when the reader's range
@@ -60,11 +60,14 @@ public final class VideoFrames: FrameReader {
     private let readWidth: Int
     private let readHeight: Int
     public let durationUs: Int64
+    private let colour: Bool
 
     public var width: Int { turn == .right || turn == .left ? readHeight : readWidth }
     public var height: Int { turn == .right || turn == .left ? readWidth : readHeight }
 
-    public init(url: URL) throws {
+    /// `colour`: hand over each frame's colour as well as its brightness.
+    public init(url: URL, colour: Bool = false) throws {
+        self.colour = colour
         guard FileManager.default.fileExists(atPath: url.path) else { throw Unreadable("no such file") }
         asset = AVURLAsset(url: url)
         guard let video = asset.tracks(withMediaType: .video).first else { throw Unreadable("no video track") }
@@ -120,7 +123,7 @@ public final class VideoFrames: FrameReader {
             if time > toUs { return }
             if let kept = kept, time - kept < minGapUs { continue }
             kept = time
-            guard try body(luma(image, timeUs: time)) else { return }
+            guard try body(frame(image, timeUs: time)) else { return }
         }
         if reader.status == .failed {
             throw Unreadable(reader.error?.localizedDescription ?? "decode failed")
@@ -154,5 +157,63 @@ public final class VideoFrames: FrameReader {
             }
         }
         return LumaFrame(width: turned ? h : w, height: turned ? w : h, pixels: out, timeUs: timeUs)
+    }
+
+    /// The frame in `buffer` as the tracker takes it: its brightness, and its colour when asked for.
+    private func frame(_ buffer: CVPixelBuffer, timeUs: Int64) -> LumaFrame {
+        let plain = luma(buffer, timeUs: timeUs)
+        guard colour, CVPixelBufferGetPlaneCount(buffer) >= 2 else { return plain }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let (cb, cr) = chroma(buffer)
+        // The output is asked for in full range, so the decoder has already widened a limited-range file.
+        let matrix = Letterbox.Matrix.of(Self.standard(buffer), fullRange: true, width: plain.width, height: plain.height)
+        return LumaFrame(width: plain.width, height: plain.height, pixels: plain.pixels, timeUs: timeUs, cb: cb, cr: cr,
+                         matrix: matrix)
+    }
+
+    /// The colour standard `buffer` is tagged with; nil if it has none the plugin knows.
+    private static func standard(_ buffer: CVPixelBuffer) -> Int? {
+        let named = CVBufferCopyAttachment(buffer, kCVImageBufferYCbCrMatrixKey, nil) as? String
+        let standards: [String: Int] = [
+            kCVImageBufferYCbCrMatrix_ITU_R_709_2 as String: Letterbox.Matrix.bt709,
+            kCVImageBufferYCbCrMatrix_ITU_R_601_4 as String: Letterbox.Matrix.bt601,
+            kCVImageBufferYCbCrMatrix_ITU_R_2020 as String: Letterbox.Matrix.bt2020
+        ]
+        return named.flatMap { standards[$0] }
+    }
+
+    /// The colour difference planes of `buffer`, interleaved in it, apart and turned the way the
+    /// video is shown, each `LumaFrame.chromaWidth` × `chromaHeight` of the frame as shown. Call with the buffer locked.
+    private func chroma(_ buffer: CVPixelBuffer) -> ([UInt8], [UInt8]) {
+        let pw = CVPixelBufferGetWidthOfPlane(buffer, 1)
+        let ph = CVPixelBufferGetHeightOfPlane(buffer, 1)
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+        let turned = turn == .right || turn == .left
+        let lumaW = CVPixelBufferGetWidthOfPlane(buffer, 0)
+        let lumaH = CVPixelBufferGetHeightOfPlane(buffer, 0)
+        // The planes' size as the frame is shown, which is what the tracker's frame counts in.
+        let cw = LumaFrame.chromaWidth(turned ? lumaH : lumaW)
+        let ch = LumaFrame.chromaHeight(turned ? lumaW : lumaH)
+        let w = min(pw, turned ? ch : cw)
+        let h = min(ph, turned ? cw : ch)
+        var cb = [UInt8](repeating: 128, count: cw * ch)
+        var cr = [UInt8](repeating: 128, count: cw * ch)
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)?.assumingMemoryBound(to: UInt8.self) else { return (cb, cr) }
+        for y in 0..<h {
+            let row = base + y * stride
+            for x in 0..<w {
+                let at: Int
+                switch turn {
+                case .none: at = y * cw + x
+                case .right: at = x * cw + (cw - 1 - y)
+                case .down: at = (ch - 1 - y) * cw + (cw - 1 - x)
+                case .left: at = (ch - 1 - x) * cw + y
+                }
+                cb[at] = row[2 * x]
+                cr[at] = row[2 * x + 1]
+            }
+        }
+        return (cb, cr)
     }
 }
