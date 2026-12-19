@@ -62,8 +62,8 @@ final class SphereDetect {
      * only if the smaller is more than this share of the larger: a far smaller one is a subject inside the other.
      */
     static final double PIECE_SIZE = 0.1;
-    /** {@link #cannotJoin} uses the region an outline can reach only for outlines within this angle, radians, of the middle of the view between them. */
-    static final double BOUND_LIMIT = 80 * Sphere.RAD;
+    /** {@link #cannotJoin} uses the region an outline can reach only for outlines within the angle of this cosine (80°) of the middle of the view between them. */
+    static final double BOUND_COS = Math.cos(80 * Sphere.RAD);
 
     /** One subject on the sphere. */
     static final class Found {
@@ -268,7 +268,7 @@ final class SphereDetect {
     /** For each of {@code order}, the earlier ones from other views that it may be one subject with. */
     private static List<List<Edge>> edges(List<Found> order) {
         int n = order.size();
-        double[] reach = new double[n];
+        Reach[] reach = new Reach[n];
         for (int i = 0; i < n; i++) reach[i] = reach(order.get(i));
         List<List<Edge>> edges = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
@@ -386,28 +386,46 @@ final class SphereDetect {
         return new Pair(iou, sameLabel && (joined || inside), joined);
     }
 
-    /** The largest angle from {@code f}'s centre to its outline, radians. */
-    static double reach(Found f) {
+    /** The largest angle from a detection's centre to its outline, by its cosine, sine and tangent. */
+    static final class Reach {
+
+        final double cos;
+        final double sin;
+        final double tan;
+
+        Reach(double radians) {
+            cos = Math.cos(radians);
+            sin = Math.sin(radians);
+            tan = Math.tan(radians);
+        }
+    }
+
+    static Reach reach(Found f) {
         double reach = 0;
         for (double[] d : f.outline) reach = Math.max(reach, Sphere.angle(f.centre, d) * Sphere.RAD);
-        return reach;
+        return new Reach(reach);
     }
 
     /**
      * Whether {@link #pair} finds {@code a} and {@code b} one subject in neither stage, from their
-     * centres, {@code reachA} and {@code reachB}, the radians their outlines lie within, and their
+     * centres, {@code reachA} and {@code reachB}, the angles their outlines lie within, and their
      * corners. How-it-works → "Merging" has the bounds.
      */
-    static boolean cannotJoin(Found a, double reachA, Found b, double reachB) {
+    static boolean cannotJoin(Found a, Reach reachA, Found b, Reach reachB) {
         double cos = Sphere.dot(a.centre, b.centre);
         if (cos <= 0) return true;
-        double half = Math.acos(Math.min(1, cos)) / 2;
-        if (half + reachA < BOUND_LIMIT && half + reachB < BOUND_LIMIT) {
-            double[] ra = region(half, reachA);
-            double[] rb = region(half, reachB);
+        // Half the angle between the centres, by its cosine, sine and tangent.
+        double cosHalf = Math.sqrt((1 + cos) / 2);
+        double sinHalf = Math.sqrt(Math.max(0, (1 - cos) / 2));
+        double farCosA = cosHalf * reachA.cos - sinHalf * reachA.sin;
+        double farCosB = cosHalf * reachB.cos - sinHalf * reachB.sin;
+        if (farCosA > BOUND_COS && farCosB > BOUND_COS) {
+            double tanHalf = sinHalf / cosHalf;
+            double[] ra = region(tanHalf, reachA, farCosA);
+            double[] rb = region(tanHalf, reachB, farCosB);
             // Each region's box lies within its half-diagonal of its middle, across and down.
             double apart = (ra[0] + ra[1]) / 2 + (rb[0] + rb[1]) / 2;
-            double reach = Math.hypot((ra[1] - ra[0]) / 2, ra[2]) + Math.hypot((rb[1] - rb[0]) / 2, rb[2]);
+            double reach = halfDiagonal(ra) + halfDiagonal(rb);
             if (apart >= Math.sqrt(2) * reach) return true;
         }
         double[] between = Sphere.unit(new double[] { a.centre[0] + b.centre[0], a.centre[1] + b.centre[1], a.centre[2] + b.centre[2] });
@@ -435,16 +453,21 @@ final class SphereDetect {
     }
 
     /**
-     * {@code [near, far, across]}: a box whose centre is {@code half} radians from the view's
-     * middle and whose outline lies within {@code reach} of it lies from {@code near} to {@code far}
-     * from the middle along the line through its centre, and within {@code across} of that line.
+     * {@code [near, far, across]}: a box whose centre is the angle of tangent {@code tanHalf} from
+     * the view's middle and whose outline lies within {@code reach} of it lies from {@code near} to
+     * {@code far} from the middle along the line through its centre, and within {@code across} of
+     * that line. {@code farCos} is the cosine of the two angles' sum.
      */
-    private static double[] region(double half, double reach) {
-        double near = Math.tan(half - reach);
-        double far = Math.tan(half + reach);
-        double across = Math.sin(reach) / Math.cos(half + reach);
+    private static double[] region(double tanHalf, Reach reach, double farCos) {
+        double near = (tanHalf - reach.tan) / (1 + tanHalf * reach.tan);
+        double far = (tanHalf + reach.tan) / (1 - tanHalf * reach.tan);
         double spare = 1e-9 * (1 + Math.abs(far));
-        return new double[] { near - spare, far + spare, across + spare };
+        return new double[] { near - spare, far + spare, reach.sin / farCos + spare };
+    }
+
+    private static double halfDiagonal(double[] region) {
+        double along = (region[1] - region[0]) / 2;
+        return Math.sqrt(along * along + region[2] * region[2]);
     }
 
     /** {@code [left, top, right, bottom]} round the corners of {@code outline} in {@code view}; null where one is behind it. */

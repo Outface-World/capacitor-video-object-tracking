@@ -22,8 +22,8 @@ enum SphereDetect {
     /// Two boxes of different labels are one subject by `sameLabelInside` or `cutInside` only if the
     /// smaller is more than this share of the larger: a far smaller one is a subject inside the other.
     static let pieceSize = 0.1
-    /// `cannotJoin` uses the region an outline can reach only for outlines within this angle, radians, of the middle of the view between them.
-    static let boundLimit = 80 * Sphere.rad
+    /// `cannotJoin` uses the region an outline can reach only for outlines within the angle of this cosine (80°) of the middle of the view between them.
+    static let boundCos = cos(80 * Sphere.rad)
     /// The height an equirectangular frame is decoded at, at most, for the views to be cut from.
     static let frameHeight = 1024
 
@@ -278,23 +278,37 @@ enum SphereDetect {
     }
 
     /// The largest angle from `f`'s centre to its outline, radians.
-    static func reach(_ f: Found) -> Double {
-        f.outline.reduce(0.0) { max($0, Sphere.angle(f.centre, $1) * Sphere.rad) }
+    static func reach(_ f: Found) -> Reach {
+        Reach(radians: f.outline.reduce(0.0) { max($0, Sphere.angle(f.centre, $1) * Sphere.rad) })
+    }
+
+    /// The largest angle from a detection's centre to its outline, by its cosine, sine and tangent.
+    struct Reach {
+        let cos: Double
+        let sin: Double
+        let tan: Double
+
+        init(radians: Double) {
+            cos = Foundation.cos(radians)
+            sin = Foundation.sin(radians)
+            tan = Foundation.tan(radians)
+        }
     }
 
     /// Whether `pair` finds `a` and `b` one subject in neither stage, from their centres, `reachA`
-    /// and `reachB`, the radians their outlines lie within, and their corners. How-it-works →
+    /// and `reachB`, the angles their outlines lie within, and their corners. How-it-works →
     /// "Merging" has the bounds.
-    static func cannotJoin(_ a: Found, _ reachA: Double, _ b: Found, _ reachB: Double) -> Bool {
+    static func cannotJoin(_ a: Found, _ reachA: Reach, _ b: Found, _ reachB: Reach) -> Bool {
         let cos = Sphere.dot(a.centre, b.centre)
         if cos <= 0 { return true }
-        let half = acos(min(1, cos)) / 2
-        if half + reachA < boundLimit && half + reachB < boundLimit {
-            let ra = region(half, reachA), rb = region(half, reachB)
+        // Half the angle between the centres, by its cosine, sine and tangent.
+        let cosHalf = ((1 + cos) / 2).squareRoot(), sinHalf = max(0, (1 - cos) / 2).squareRoot()
+        let farCosA = cosHalf * reachA.cos - sinHalf * reachA.sin, farCosB = cosHalf * reachB.cos - sinHalf * reachB.sin
+        if farCosA > boundCos && farCosB > boundCos {
+            let ra = region(sinHalf / cosHalf, reachA, farCosA), rb = region(sinHalf / cosHalf, reachB, farCosB)
             // Each region's box lies within its half-diagonal of its middle, across and down.
             let apart = (ra.near + ra.far) / 2 + (rb.near + rb.far) / 2
-            let reach = hypot((ra.far - ra.near) / 2, ra.across) + hypot((rb.far - rb.near) / 2, rb.across)
-            if apart >= 2.0.squareRoot() * reach { return true }
+            if apart >= 2.0.squareRoot() * (ra.halfDiagonal + rb.halfDiagonal) { return true }
         }
         guard let between = Sphere.unit(a.centre + b.centre) else { return false }
         let view = Sphere.View.look(between, width: 2, height: 2, fov: 90)
@@ -316,19 +330,21 @@ enum SphereDetect {
         return !(inside && min(most(p), most(q)) > pieceSize * max(areaA, areaB))
     }
 
-    /// A box whose centre is `half` radians from the view's middle and whose outline lies within
+    /// A box whose centre is `atan(tanHalf)` from the view's middle and whose outline lies within
     /// `reach` of it lies from `near` to `far` from the middle along the line through its centre,
-    /// and within `across` of that line.
-    private static func region(_ half: Double, _ reach: Double) -> Region {
-        let far = tan(half + reach)
+    /// and within `across` of that line. `farCos` is the cosine of the two angles' sum.
+    private static func region(_ tanHalf: Double, _ reach: Reach, _ farCos: Double) -> Region {
+        let far = (tanHalf + reach.tan) / (1 - tanHalf * reach.tan)
         let spare = 1e-9 * (1 + abs(far))
-        return Region(near: tan(half - reach) - spare, far: far + spare, across: sin(reach) / cos(half + reach) + spare)
+        return Region(near: (tanHalf - reach.tan) / (1 + tanHalf * reach.tan) - spare, far: far + spare, across: reach.sin / farCos + spare)
     }
 
     private struct Region {
         let near: Double
         let far: Double
         let across: Double
+
+        var halfDiagonal: Double { ((far - near) * (far - near) / 4 + across * across).squareRoot() }
     }
 
     /// `[left, top, right, bottom]` round the corners of `outline` in `view`; nil where one is behind it.
