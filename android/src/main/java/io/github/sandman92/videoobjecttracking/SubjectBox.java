@@ -55,6 +55,8 @@ final class SubjectBox {
     /** The median correlation of the points followed in the last step, -1 to 1. */
     private float score = 1f;
 
+    /** Set for a box drawn round its subject with background in its corners (a 360° view's box): it follows the subject once one moves. */
+    private final boolean aroundSubject;
     private boolean settled;
     private boolean mostlyBackground;
     private int evidence;
@@ -64,6 +66,11 @@ final class SubjectBox {
 
     /** A box by its centre and size, pixels at the tracking size. */
     SubjectBox(float cx, float cy, float w, float h) {
+        this(cx, cy, w, h, false);
+    }
+
+    SubjectBox(float cx, float cy, float w, float h, boolean aroundSubject) {
+        this.aroundSubject = aroundSubject;
         this.cx = cx;
         this.cy = cy;
         this.w = w;
@@ -112,6 +119,15 @@ final class SubjectBox {
         say[i] = (float) Math.exp(-(u * u + v * v) / (2 * MIDDLE_SIGMA * MIDDLE_SIGMA));
         // A point placed again keeps the running measure of its place in the box, which moves with the subject.
         on[i] = true;
+    }
+
+    /** Its centre and its points carried into another view; its size and what it has learnt stay. */
+    void move(SubjectTracker.PointMap map) {
+        float[] centre = { cx, cy };
+        map.apply(centre);
+        cx = centre[0];
+        cy = centre[1];
+        map.apply(place);
     }
 
     /** How much a point at {@code (x, y)} covers of the ellipse in the box: 1 at the middle, 0 on its edge and beyond. */
@@ -213,7 +229,7 @@ final class SubjectBox {
                 if (!settled) {
                     offBackground += (float) Math.hypot(shiftX - background[0], shiftY - background[1]);
                     offSubject += (float) Math.hypot(shiftX - subjectX, shiftY - subjectY);
-                    mostlyBackground = offBackground < offSubject;
+                    mostlyBackground = aroundSubject || offBackground < offSubject;
                     if (++evidence >= DECIDE_STEPS) settled = true;
                 }
                 if (mostlyBackground) {
@@ -226,7 +242,7 @@ final class SubjectBox {
         if (!settled && frames >= DECIDE_WITHIN) {
             // Out of time: with nothing (or too little) moving otherwise so far, the box is its subject.
             settled = true;
-            mostlyBackground = evidence > 0 && offBackground < offSubject;
+            mostlyBackground = evidence > 0 && (aroundSubject || offBackground < offSubject);
         }
 
         float nx = cx + shiftX;

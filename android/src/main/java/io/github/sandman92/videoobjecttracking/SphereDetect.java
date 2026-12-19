@@ -1,0 +1,206 @@
+package io.github.sandman92.videoobjecttracking;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * {@code detect()} on an equirectangular frame: the model runs on flat views that together cover
+ * the sphere, and a subject seen in more than one is returned once. {@code SphereDetect.swift} is
+ * the same on iOS. {@code docs/how-it-works.md} → "360° video".
+ */
+final class SphereDetect {
+
+    /** Each view's angle across the model input's shorter side, degrees. */
+    static final double VIEW_DEG = 110;
+    /** Each view's yaw and pitch: six round the horizon, one straight overhead, one straight underfoot. */
+    static final double[][] VIEWS = {
+        { 0, 0 },
+        { 60, 0 },
+        { 120, 0 },
+        { 180, 0 },
+        { -120, 0 },
+        { -60, 0 },
+        { 0, 90 },
+        { 0, -90 }
+    };
+    /** A box nearer a view's edge than this, input pixels, is cut by it: another view may hold all of it. */
+    static final double EDGE_PX = 2;
+    /** Two boxes of one label overlapping more than this, or of any labels more than {@link YoloxDecoder#ANY_LABEL_IOU}, are one subject. */
+    static final double SAME_LABEL_IOU = YoloxDecoder.SAME_LABEL_IOU;
+    /** Or of one label, where this much of the smaller lies in the larger. */
+    static final double SAME_LABEL_INSIDE = 0.7;
+    /**
+     * Or this much, where a view's edge cuts one of them: the box round a cut piece near a view's
+     * edge, where the view stretches most, holds background the subject's box does not.
+     */
+    static final double CUT_INSIDE = 0.5;
+
+    /** One subject on the sphere. */
+    static final class Found {
+
+        final String label;
+        final float confidence;
+        /** Whether the view it was seen in holds all of it. */
+        final boolean whole;
+        final double[] centre;
+        /** Directions round its box. */
+        final double[][] outline;
+        /** {@code [x, y, width, height]} as fractions of the frame, {@link Sphere#frameBox}'s. */
+        final double[] box;
+        final double fieldOfView;
+
+        Found(String label, float confidence, boolean whole, double[] centre, double[][] outline, double[] box, double fieldOfView) {
+            this.label = label;
+            this.confidence = confidence;
+            this.whole = whole;
+            this.centre = centre;
+            this.outline = outline;
+            this.box = box;
+            this.fieldOfView = fieldOfView;
+        }
+
+        /**
+         * The API's {@code Detection} for an equirectangular frame: positions to a 100,000th of the
+         * frame, the far edges rounded and the sizes taken from them, as for a flat frame;
+         * directions and angles to a 1,000th of a degree.
+         */
+        JSONObject json() throws JSONException {
+            long left = units(box[0]);
+            long right = units(box[0] + box[2]);
+            if (left >= 100_000) {
+                left -= 100_000;
+                right -= 100_000;
+            }
+            long top = units(box[1]);
+            long bottom = units(box[1] + box[3]);
+            return new JSONObject()
+                .put("label", label)
+                .put("confidence", Math.round(confidence * 1e3) / 1e3)
+                .put(
+                    "box",
+                    new JSONObject()
+                        .put("x", left / 1e5)
+                        .put("y", top / 1e5)
+                        .put("width", (right - left) / 1e5)
+                        .put("height", (bottom - top) / 1e5)
+                )
+                .put("yaw", degrees(Sphere.yaw(centre)))
+                .put("pitch", degrees(Sphere.pitch(centre)))
+                .put("fieldOfView", degrees(fieldOfView));
+        }
+
+        private static long units(double value) {
+            return Math.round(value * 1e5);
+        }
+
+        private static double degrees(double value) {
+            return Math.round(value * 1e3) / 1e3;
+        }
+    }
+
+    /** What the model ran on: fills its input from a view, runs it, and decodes its output. */
+    interface Model {
+        List<YoloxDecoder.Detection> run(Sphere.View view) throws Exception;
+    }
+
+    private SphereDetect() {}
+
+    /** The views a model of input {@code width × height} runs on. */
+    static List<Sphere.View> views(int width, int height) {
+        List<Sphere.View> views = new ArrayList<>(VIEWS.length);
+        for (double[] at : VIEWS) views.add(Sphere.View.look(at[0], at[1], width, height, VIEW_DEG));
+        return views;
+    }
+
+    /**
+     * Every subject on the sphere: the model's detections in each view, each subject once, the
+     * most confident first and at most {@code maxResults}. {@code model} keeps only the labels
+     * and confidence asked for.
+     */
+    static List<Found> detect(List<Sphere.View> views, Model model, int maxResults) throws Exception {
+        List<Found> all = new ArrayList<>();
+        for (Sphere.View view : views) {
+            for (YoloxDecoder.Detection d : model.run(view)) all.add(found(view, d));
+        }
+        return merge(all, maxResults);
+    }
+
+    /** A detection in {@code view}, its box in fractions of the view, on the sphere. */
+    static Found found(Sphere.View view, YoloxDecoder.Detection d) {
+        double x0 = d.x * view.width;
+        double y0 = d.y * view.height;
+        double w = d.width * view.width;
+        double h = d.height * view.height;
+        // Pixel centres sit half a pixel in from the edges the model's boxes count from.
+        double cx = x0 + w / 2 - 0.5;
+        double cy = y0 + h / 2 - 0.5;
+        boolean whole = x0 > EDGE_PX && y0 > EDGE_PX && x0 + w < view.width - EDGE_PX && y0 + h < view.height - EDGE_PX;
+        double[][] outline = Sphere.outline(view, cx, cy, w, h);
+        double[] centre = Sphere.middle(outline, view.ray(cx, cy));
+        return new Found(
+            d.label,
+            d.confidence,
+            whole,
+            centre,
+            outline,
+            Sphere.frameBox(view, cx, cy, w, h),
+            Sphere.boxFieldOfView(centre, view, cx, cy, w, h)
+        );
+    }
+
+    /**
+     * Each subject once: of the detections that are one subject, the one a view holds whole,
+     * then the most confident. A detection is one subject with any before it in that order. Then the most confident first, at most {@code maxResults}.
+     */
+    static List<Found> merge(List<Found> all, int maxResults) {
+        List<Found> order = new ArrayList<>(all);
+        order.sort((a, b) -> a.whole != b.whole ? (a.whole ? -1 : 1) : Float.compare(b.confidence, a.confidence));
+        List<Found> kept = new ArrayList<>();
+        for (int i = 0; i < order.size(); i++) {
+            Found candidate = order.get(i);
+            boolean seen = false;
+            // Against the ones dropped too: a piece another view cut off a dropped box is that subject.
+            for (int j = 0; j < i && !seen; j++) seen = same(candidate, order.get(j));
+            if (!seen) kept.add(candidate);
+        }
+        kept.sort((a, b) -> Float.compare(b.confidence, a.confidence));
+        return kept.size() > maxResults ? new ArrayList<>(kept.subList(0, maxResults)) : kept;
+    }
+
+    /** Whether two detections are one subject: their boxes compared in a view pointed between them. */
+    static boolean same(Found a, Found b) {
+        if (Sphere.dot(a.centre, b.centre) <= 0) return false;
+        double[] between = Sphere.unit(new double[] { a.centre[0] + b.centre[0], a.centre[1] + b.centre[1], a.centre[2] + b.centre[2] });
+        Sphere.View view = Sphere.View.look(between, 2, 2, 90);
+        double[] p = bounds(view, a.outline);
+        double[] q = bounds(view, b.outline);
+        if (p == null || q == null) return false;
+        double w = Math.min(p[2], q[2]) - Math.max(p[0], q[0]);
+        double h = Math.min(p[3], q[3]) - Math.max(p[1], q[1]);
+        if (w <= 0 || h <= 0) return false;
+        double overlap = w * h;
+        double areaP = (p[2] - p[0]) * (p[3] - p[1]);
+        double areaQ = (q[2] - q[0]) * (q[3] - q[1]);
+        double iou = overlap / (areaP + areaQ - overlap);
+        if (iou > YoloxDecoder.ANY_LABEL_IOU) return true;
+        if (!a.label.equals(b.label)) return false;
+        if (iou > SAME_LABEL_IOU) return true;
+        return overlap > (a.whole && b.whole ? SAME_LABEL_INSIDE : CUT_INSIDE) * Math.min(areaP, areaQ);
+    }
+
+    /** {@code [left, top, right, bottom]} round {@code outline} in {@code view}; null where part is behind it. */
+    private static double[] bounds(Sphere.View view, double[][] outline) {
+        double[] b = { Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY };
+        double[] at = new double[2];
+        for (double[] d : outline) {
+            if (!view.project(d, at)) return null;
+            b[0] = Math.min(b[0], at[0]);
+            b[1] = Math.min(b[1], at[1]);
+            b[2] = Math.max(b[2], at[0]);
+            b[3] = Math.max(b[3], at[1]);
+        }
+        return b;
+    }
+}

@@ -33,7 +33,8 @@ public class DetectTest {
             String code = c.isNull("code") ? null : c.getString("code");
             Double duration = c.isNull("durationMs") ? null : c.getDouble("durationMs");
             try {
-                DetectRequest.parse(c.getJSONObject("options"), models::get, (video) -> duration);
+                int[] shown = Vectors.shownSize(c);
+                DetectRequest.parse(c.getJSONObject("options"), models::get, (video) -> duration, (video) -> shown);
                 assertNull(name, code);
             } catch (Refusal refusal) {
                 assertEquals(name, code, refusal.code);

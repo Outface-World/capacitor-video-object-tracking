@@ -168,6 +168,98 @@ final class Letterbox {
         }
     }
 
+    /**
+     * Fill {@code out}, {@code 3 × width × height} floats for the view's size, with a flat view
+     * cut from an equirectangular frame. Each input pixel averages up to {@link #MAX_SAMPLES} ×
+     * {@link #MAX_SAMPLES} samples spread over the part of the frame it covers.
+     */
+    static void fillView(Yuv frame, Sphere.View view, boolean channelsFirst, float[] out) {
+        int width = view.width;
+        int height = view.height;
+        int shownW = frame.shownWidth();
+        int shownH = frame.shownHeight();
+        // Where each pixel's corners fall in the frame as shown, in pixels from its top-left edge.
+        int columns = width + 1;
+        double[] cu = new double[columns * (height + 1)];
+        double[] cv = new double[cu.length];
+        double cx = view.centreX();
+        double cy = view.centreY();
+        for (int j = 0; j <= height; j++) {
+            double b = -(j - 0.5 - cy) / view.focal;
+            for (int i = 0; i <= width; i++) {
+                double a = (i - 0.5 - cx) / view.focal;
+                double dx = view.forward[0] + a * view.right[0] + b * view.up[0];
+                double dy = view.forward[1] + a * view.right[1] + b * view.up[1];
+                double dz = view.forward[2] + a * view.right[2] + b * view.up[2];
+                cu[j * columns + i] = ((Math.atan2(dx, dz) / Math.PI + 1) / 2) * shownW;
+                cv[j * columns + i] = (0.5 - Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)) / Math.PI) * shownH;
+            }
+        }
+        int plane = width * height;
+        int[] coded = new int[2];
+        Matrix m = frame.matrix;
+        double half = shownW / 2.0;
+        for (int oy = 0; oy < height; oy++) {
+            for (int ox = 0; ox < width; ox++) {
+                int k = oy * columns + ox;
+                double u00 = cu[k];
+                // The corners unwrapped next to the first, across the frame's left and right edges.
+                double u10 = near(cu[k + 1], u00, half, shownW);
+                double u01 = near(cu[k + columns], u00, half, shownW);
+                double u11 = near(cu[k + columns + 1], u00, half, shownW);
+                double v00 = cv[k];
+                double v10 = cv[k + 1];
+                double v01 = cv[k + columns];
+                double v11 = cv[k + columns + 1];
+                double spanU = Math.max(Math.max(u00, u10), Math.max(u01, u11)) - Math.min(Math.min(u00, u10), Math.min(u01, u11));
+                double spanV = Math.max(Math.max(v00, v10), Math.max(v01, v11)) - Math.min(Math.min(v00, v10), Math.min(v01, v11));
+                int n = Math.max(1, Math.min(MAX_SAMPLES, (int) Math.ceil(Math.max(spanU, spanV))));
+                int sy = 0;
+                int su = 0;
+                int sv = 0;
+                for (int q = 0; q < n; q++) {
+                    double t = (q + 0.5) / n;
+                    for (int p = 0; p < n; p++) {
+                        double s = (p + 0.5) / n;
+                        double u = (u00 * (1 - s) + u10 * s) * (1 - t) + (u01 * (1 - s) + u11 * s) * t;
+                        double v = (v00 * (1 - s) + v10 * s) * (1 - t) + (v01 * (1 - s) + v11 * s) * t;
+                        int x = Math.floorMod((int) Math.floor(u), shownW);
+                        int y = Math.max(0, Math.min(shownH - 1, (int) Math.floor(v)));
+                        codedAt(frame, x, y, coded);
+                        sy += frame.y[coded[1] * frame.yRow + coded[0] * frame.yPixel + frame.highByte] & 0xff;
+                        int c = (coded[1] >> 1) * frame.uvRow + (coded[0] >> 1) * frame.uvPixel + frame.highByte;
+                        su += frame.u[c] & 0xff;
+                        sv += frame.v[c] & 0xff;
+                    }
+                }
+                float count = n * n;
+                float luma = m.yScale * (sy / count - m.yOffset);
+                float cb = su / count - 128;
+                float cr = sv / count - 128;
+                float r = clamp(luma + m.rCr * cr);
+                float g = clamp(luma - m.gCb * cb - m.gCr * cr);
+                float bl = clamp(luma + m.bCb * cb);
+                int at = oy * width + ox;
+                if (channelsFirst) {
+                    out[at] = bl;
+                    out[plane + at] = g;
+                    out[2 * plane + at] = r;
+                } else {
+                    out[3 * at] = bl;
+                    out[3 * at + 1] = g;
+                    out[3 * at + 2] = r;
+                }
+            }
+        }
+    }
+
+    /** {@code u} moved by a whole frame's width to within {@code half} of {@code to}. */
+    private static double near(double u, double to, double half, int width) {
+        if (u - to > half) return u - width;
+        if (to - u > half) return u + width;
+        return u;
+    }
+
     /** The coded pixel shown at {@code (x, y)} of the upright frame. */
     static void codedAt(Yuv frame, int x, int y, int[] coded) {
         switch (frame.rotation) {
