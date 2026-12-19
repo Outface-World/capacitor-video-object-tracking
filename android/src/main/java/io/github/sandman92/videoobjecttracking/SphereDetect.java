@@ -50,10 +50,8 @@ final class SphereDetect {
      */
     static final double CUT_INSIDE = 0.4;
     /**
-     * Where one of two boxes from two views is cut by its view's edge, they are one subject only if
-     * the smaller is more than this share of the larger: a box far smaller is a subject inside the
-     * other (a bag on a person), while a piece's box, stretched near its view's edge, is within a
-     * few times the subject's.
+     * Where one of two boxes from two views is cut, they are one subject only if the smaller is more
+     * than this share of the larger: a box far smaller is a subject inside the other (a bag on a person).
      */
     static final double PIECE_SIZE = 0.1;
 
@@ -194,10 +192,8 @@ final class SphereDetect {
     }
 
     /**
-     * Each subject once, in two stages: boxes of one label grouped, then groups of different
-     * labels joined where no view holds both. The first of a group, whole and nearest its view's
-     * middle, stands for it with the label and confidence of its most confident. How-it-works →
-     * "Merging".
+     * Each subject once: boxes of one label grouped, then groups joined where no view holds both. A
+     * group stands as its first, with its most confident's label and confidence. How-it-works → "Merging".
      */
     static List<Found> merge(List<Found> all, int maxResults) {
         List<Found> order = new ArrayList<>(all);
