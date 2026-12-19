@@ -1,5 +1,5 @@
 {
-  "about": "Requests to track() and the code each is refused with (null: accepted). `durationMs` is the video's duration; null when the file cannot be opened. The Android and iOS unit tests both run every case.",
+  "about": "Requests to track() and the code each is refused with (null: accepted). `durationMs` is the video's duration; null when the file cannot be opened. `models` lists the model ids loaded when the call is made; none when it is absent. The Android and iOS unit tests both run every case.",
   "cases": [
     { "name": "a box", "durationMs": 10000, "code": null,
       "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 } } },
@@ -102,6 +102,57 @@
     { "name": "a range that ends after the video", "durationMs": 10000, "code": "range-outside-video",
       "options": { "video": "/data/clip.mp4", "startTimeMs": 5000, "range": { "startMs": 0, "endMs": 10101 }, "points": [{ "x": 0.5, "y": 0.5 }] } },
     { "name": "a range that begins after the video", "durationMs": 10000, "code": "range-outside-video",
-      "options": { "video": "/data/clip.mp4", "startTimeMs": 12000, "range": { "startMs": 11000, "endMs": 13000 }, "points": [{ "x": 0.5, "y": 0.5 }] } }
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 12000, "range": { "startMs": 11000, "endMs": 13000 }, "points": [{ "x": 0.5, "y": 0.5 }] } },
+    { "name": "a box found again with a loaded model", "durationMs": 10000, "models": ["m1"], "code": null,
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1" } } },
+    { "name": "a detection found again with a threshold and a limit", "durationMs": 10000, "models": ["m1", "m2"], "code": null,
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "subject": { "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "label": "chair", "confidence": 0.9 }, "findAgain": { "modelId": "m2", "threshold": 0.5, "maxGapMs": 1500 } } },
+    { "name": "a threshold of 1 and a limit just above 0", "durationMs": 10000, "models": ["m1"], "code": null,
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1", "threshold": 1, "maxGapMs": 0.001 } } },
+    { "name": "a threshold of 0", "durationMs": 10000, "models": ["m1"], "code": null,
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1", "threshold": 0 } } },
+    { "name": "find-again that is null is no find-again", "durationMs": 10000, "code": null,
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "points": [{ "x": 0.5, "y": 0.5 }], "findAgain": null } },
+
+    { "name": "find-again that is not an object", "durationMs": 10000, "models": ["m1"], "code": "invalid-options",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": "m1" } },
+    { "name": "find-again with no model id", "durationMs": 10000, "models": ["m1"], "code": "invalid-options",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "threshold": 0.5 } } },
+    { "name": "find-again with an empty model id", "durationMs": 10000, "models": ["m1"], "code": "invalid-options",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "" } } },
+    { "name": "find-again with a model id that is not a string", "durationMs": 10000, "models": ["m1"], "code": "invalid-options",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": 1 } } },
+    { "name": "a threshold that is not a number", "durationMs": 10000, "models": ["m1"], "code": "invalid-options",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1", "threshold": "0.5" } } },
+    { "name": "a limit that is not a number", "durationMs": 10000, "models": ["m1"], "code": "invalid-options",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1", "maxGapMs": "1000" } } },
+    { "name": "find-again with no model id, before an https URL", "durationMs": 10000, "code": "invalid-options",
+      "options": { "video": "https://example.com/clip.mp4", "startTimeMs": 0, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": {} } },
+
+    { "name": "points found again", "durationMs": 10000, "models": ["m1"], "code": "find-again-with-points",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "points": [{ "x": 0.5, "y": 0.5 }], "findAgain": { "modelId": "m1" } } },
+    { "name": "points found again with a model that is not loaded", "durationMs": 10000, "code": "find-again-with-points",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "points": [{ "x": 0.5, "y": 0.5 }], "findAgain": { "modelId": "m1" } } },
+    { "name": "points found again, after a range outside the video", "durationMs": 10000, "models": ["m1"], "code": "range-outside-video",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 5000, "range": { "startMs": 0, "endMs": 20000 }, "points": [{ "x": 0.5, "y": 0.5 }], "findAgain": { "modelId": "m1" } } },
+
+    { "name": "find-again with a model that is not loaded", "durationMs": 10000, "code": "unknown-model",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1" } } },
+    { "name": "find-again with another model than the one loaded", "durationMs": 10000, "models": ["m2"], "code": "unknown-model",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1" } } },
+    { "name": "an unknown model with a threshold outside 0 to 1", "durationMs": 10000, "code": "unknown-model",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1", "threshold": 2 } } },
+
+    { "name": "a threshold above 1", "durationMs": 10000, "models": ["m1"], "code": "threshold-outside-range",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1", "threshold": 1.01 } } },
+    { "name": "a threshold below 0", "durationMs": 10000, "models": ["m1"], "code": "threshold-outside-range",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1", "threshold": -0.1 } } },
+    { "name": "a threshold outside 0 to 1 with a limit of 0", "durationMs": 10000, "models": ["m1"], "code": "threshold-outside-range",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1", "threshold": 1.5, "maxGapMs": 0 } } },
+
+    { "name": "a limit of 0", "durationMs": 10000, "models": ["m1"], "code": "max-gap-not-positive",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "findAgain": { "modelId": "m1", "maxGapMs": 0 } } },
+    { "name": "a limit below 0", "durationMs": 10000, "models": ["m1"], "code": "max-gap-not-positive",
+      "options": { "video": "/data/clip.mp4", "startTimeMs": 2000, "subject": { "box": { "x": 0.4, "y": 0.4, "width": 0.2, "height": 0.2 }, "label": "chair" }, "findAgain": { "modelId": "m1", "maxGapMs": -500 } } }
   ]
 }
