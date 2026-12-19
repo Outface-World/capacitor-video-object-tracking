@@ -227,6 +227,18 @@ final class FindAgainTests: XCTestCase {
         XCTAssertEqual(with, without)
     }
 
+    func testADetectionOfALabelTheModelLacksTracksWithoutFindAgain() throws {
+        let scene = CoverScene.one(130, withSecond: false)
+        let heard = Heard()
+        let counter = Counter()
+        // A detection from another model: this one never finds its label.
+        let with = try run(scene, 0, scene.box(0), scripted(scene, counter), "giraffe", heard: heard)
+        let without = try run(scene, 0, scene.box(0), nil, nil)
+        XCTAssertEqual(heard.off, [FindAgain.offNoDetection])
+        XCTAssertEqual(counter.runs, 1, "only the start frame")
+        XCTAssertEqual(with, without)
+    }
+
     func testADetectorThatFailsWhileLookingLeavesThePathEndedAndTheRunDone() throws {
         let scene = CoverScene.one(130, withSecond: false)
         let heard = Heard()

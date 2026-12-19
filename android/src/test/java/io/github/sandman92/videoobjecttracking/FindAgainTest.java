@@ -322,6 +322,19 @@ public class FindAgainTest {
     }
 
     @Test
+    public void aDetectionOfALabelTheModelLacksTracksWithoutFindAgain() throws Exception {
+        CoverScene scene = CoverScene.one(130, false);
+        Heard heard = new Heard();
+        AtomicInteger runs = new AtomicInteger();
+        // A detection from another model: this one never finds its label.
+        TrackPath with = run(scene, 0, scene.box(0), scripted(scene, runs), "giraffe", Long.MAX_VALUE).run(scene, heard);
+        TrackPath without = run(scene, 0, scene.box(0), null, null, Long.MAX_VALUE).run(scene, new Heard());
+        assertEquals(List.of(FindAgain.OFF_NO_DETECTION), heard.off);
+        assertEquals("only the start frame", 1, runs.get());
+        assertEquals(without.toJson(), with.toJson());
+    }
+
+    @Test
     public void aDetectorThatFailsWhileLookingLeavesThePathEndedAndTheRunDone() throws Exception {
         CoverScene scene = CoverScene.one(130, false);
         Heard heard = new Heard();

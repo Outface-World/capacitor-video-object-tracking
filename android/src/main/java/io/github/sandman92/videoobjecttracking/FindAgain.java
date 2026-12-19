@@ -77,11 +77,19 @@ final class FindAgain {
 
     /**
      * On the start frame: the label, for a drawn box, and the subject's first look, from the
-     * detection under the box or from the detection the track started with.
+     * detection under the box or from the detection the track started with. A detection whose
+     * label this model does not find there, such as one from another model, turns find-again off.
      */
     void start(LumaFrame seed, float[] box) throws InterruptedException {
         float[] subject = box;
-        if (label == null) {
+        if (label != null) {
+            List<YoloxDecoder.Detection> found = detect(seed, label);
+            if (found == null) return;
+            if (under(found, box) == null) {
+                off(OFF_NO_DETECTION, "The model finds no " + label + " on the start frame under the detection's box");
+                return;
+            }
+        } else {
             List<YoloxDecoder.Detection> found = detect(seed, null);
             if (found == null) return;
             YoloxDecoder.Detection under = under(found, box);

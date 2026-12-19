@@ -60,10 +60,17 @@ final class FindAgain {
     }
 
     /// On the start frame: the label, for a drawn box, and the subject's first look, from the
-    /// detection under the box or from the detection the track started with.
+    /// detection under the box or from the detection the track started with. A detection whose
+    /// label this model does not find there, such as one from another model, turns find-again off.
     func start(_ seed: LumaFrame, _ box: [Float]) {
         var subject = box
-        if label == nil {
+        if let label {
+            guard let found = detect(seed, label) else { return }
+            guard Self.under(found, box) != nil else {
+                off(Self.offNoDetection, "The model finds no \(label) on the start frame under the detection's box")
+                return
+            }
+        } else {
             guard let found = detect(seed, nil) else { return }
             guard let under = Self.under(found, box) else {
                 off(Self.offNoDetection, "No detection on the start frame overlaps the box enough to take its label")
