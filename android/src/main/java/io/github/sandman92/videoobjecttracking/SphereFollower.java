@@ -10,9 +10,8 @@ final class SphereFollower implements Follower {
 
     /** The view's side, pixels. */
     static final int VIEW_SIZE = 480;
-    /** The view is this many times as wide as the subject, as an angle, within the bounds below. */
+    /** The view is this many times as wide as the subject, as an angle, within {@link #viewDeg}'s bounds. */
     static final double VIEW_PER_SUBJECT = 2;
-    static final double MIN_VIEW_DEG = 60;
     static final double MAX_VIEW_DEG = 120;
     /** The view turns once the subject's centre is this far from its middle, pixels. */
     static final double TURN_AFTER = VIEW_SIZE / 8.0;
@@ -24,7 +23,13 @@ final class SphereFollower implements Follower {
 
     private final SubjectTracker tracker;
     private final boolean isBox;
+    /** The first point the start view cannot place, which has nothing to follow; -1 if none. */
+    private int unplaced = -1;
+    /** For a box: {@link #uprightRoll} at its centre in the view it was drawn in; NaN until one is known. */
+    private double drawnRoll = Double.NaN;
     private Sphere.View view;
+    /** Whether {@link #view} is upright, as {@link Sphere.View#look} and {@link Sphere.View#uprightAt} point it. */
+    private boolean upright = true;
     /** The equirectangular frame it is on, drawn again when the view turns. */
     private LumaFrame frame;
 
@@ -32,8 +37,7 @@ final class SphereFollower implements Follower {
     SphereFollower(LumaFrame seed, float[] coords, boolean isBox) {
         this.isBox = isBox;
         Sphere.Region region = isBox ? Sphere.region(coords[0], coords[1], coords[2], coords[3]) : Sphere.points(coords);
-        double fov = Math.max(MIN_VIEW_DEG, Math.min(MAX_VIEW_DEG, VIEW_PER_SUBJECT * region.sizeDeg));
-        view = Sphere.View.look(region.centre, VIEW_SIZE, VIEW_SIZE, fov);
+        view = Sphere.View.look(region.centre, VIEW_SIZE, VIEW_SIZE, viewDeg(region.sizeDeg, seed.height));
         frame = seed;
         OpticalFlow.Pyramid pyramid = new OpticalFlow.Pyramid(view.render(seed));
         if (isBox) {
@@ -41,11 +45,16 @@ final class SphereFollower implements Follower {
             // A box reaching behind the view's side is held to the view.
             if (box == null) box = new float[] { -0.5f, -0.5f, VIEW_SIZE, VIEW_SIZE };
             tracker = SubjectTracker.forBoxAroundSubject(pyramid, box[0], box[1], box[2], box[3]);
+            drawnRoll = uprightRoll(view, tracker.x(0), tracker.y(0));
         } else {
             float[] points = new float[coords.length];
             double[] at = new double[2];
             for (int i = 0; i < region.outline.length; i++) {
-                view.project(region.outline[i], at);
+                if (!view.project(region.outline[i], at)) {
+                    if (unplaced < 0) unplaced = i;
+                    at[0] = view.centreX();
+                    at[1] = view.centreY();
+                }
                 points[2 * i] = (float) at[0];
                 points[2 * i + 1] = (float) at[1];
             }
@@ -53,16 +62,27 @@ final class SphereFollower implements Follower {
         }
     }
 
+    /**
+     * The view's angle for a subject {@code sizeDeg} across on a frame {@code frameHeight} high: never
+     * so narrow that its middle samples the frame finer than the frame's own pixels, which would leave
+     * a point's patch too smooth to follow.
+     */
+    static double viewDeg(double sizeDeg, int frameHeight) {
+        double coarsest = (2 * Math.atan(((VIEW_SIZE / 2.0) * Math.PI) / frameHeight)) / Sphere.RAD;
+        return Math.min(MAX_VIEW_DEG, Math.max(coarsest, VIEW_PER_SUBJECT * sizeDeg));
+    }
+
     @Override
     public int nothingToFollow() {
-        return tracker.nothingToFollow();
+        return unplaced >= 0 ? unplaced : tracker.nothingToFollow();
     }
 
     @Override
     public boolean step(LumaFrame next) {
         boolean on = tracker.step(new OpticalFlow.Pyramid(view.render(next)));
         frame = next;
-        if (on) turn();
+        // An upright view holds a standing subject upright wherever it is in it; one turned the shortest way does not.
+        if (on && (turn() || !upright) && isBox) turnBox();
         return on;
     }
 
@@ -81,26 +101,55 @@ final class SphereFollower implements Follower {
         return centre != null ? centre : view.forward;
     }
 
-    /** Point the view at the subject once it has drifted from the middle, carrying the tracker over. */
-    private void turn() {
+    /** Point the view at the subject once it has drifted from the middle, carrying the tracker over. Returns whether it turned. */
+    private boolean turn() {
         double[] at = new double[2];
         double[] centre = centre();
-        if (!view.project(centre, at)) return;
-        if (Math.hypot(at[0] - view.centreX(), at[1] - view.centreY()) <= TURN_AFTER) return;
+        if (!view.project(centre, at)) return false;
+        if (Math.hypot(at[0] - view.centreX(), at[1] - view.centreY()) <= TURN_AFTER) return false;
         Sphere.View from = view;
-        Sphere.View to = Math.abs(Sphere.pitch(centre)) < UPRIGHT_WITHIN ? view.uprightAt(centre) : view.turnedTo(centre);
+        upright = Math.abs(Sphere.pitch(centre)) < UPRIGHT_WITHIN;
+        Sphere.View to = upright ? view.uprightAt(centre) : view.turnedTo(centre);
         tracker.move(
             (xy) -> {
                 for (int i = 0; i < xy.length / 2; i++) {
                     if (to.project(from.ray(xy[2 * i], xy[2 * i + 1]), at)) {
                         xy[2 * i] = (float) at[0];
                         xy[2 * i + 1] = (float) at[1];
+                    } else if (!isBox) {
+                        // A point the new view cannot place is lost.
+                        xy[2 * i] = Float.NaN;
+                        xy[2 * i + 1] = Float.NaN;
                     }
                 }
             },
             new OpticalFlow.Pyramid(to.render(frame))
         );
         view = to;
+        return true;
+    }
+
+    /** Turn the box with the way up where it now is in the view ({@link #uprightRoll}). */
+    private void turnBox() {
+        double roll = uprightRoll(view, tracker.x(0), tracker.y(0));
+        if (Double.isNaN(drawnRoll)) drawnRoll = roll;
+        if (!Double.isNaN(roll)) tracker.turnBox(roll - drawnRoll);
+    }
+
+    /**
+     * How far {@code view} is turned at its pixel {@code (x, y)} from upright, where up is towards the
+     * point overhead, radians; NaN on that point or the one underfoot, where no way is up. The box
+     * turns with it, so a subject that stands upright keeps an upright box after a turn.
+     */
+    static double uprightRoll(Sphere.View view, double x, double y) {
+        double[] c = view.ray(x, y);
+        double[] north = Sphere.unit(new double[] { -c[1] * c[0], 1 - c[1] * c[1], -c[1] * c[2] });
+        if (north == null || Math.abs(c[1]) > 1 - 1e-9) return Double.NaN;
+        double[] step = Sphere.unit(new double[] { c[0] + 1e-3 * north[0], c[1] + 1e-3 * north[1], c[2] + 1e-3 * north[2] });
+        double[] a = new double[2];
+        double[] b = new double[2];
+        if (!view.project(c, a) || !view.project(step, b)) return Double.NaN;
+        return Math.atan2(b[0] - a[0], a[1] - b[1]);
     }
 
     @Override

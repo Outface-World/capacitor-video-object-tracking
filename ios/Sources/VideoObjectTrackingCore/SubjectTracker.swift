@@ -95,14 +95,28 @@ final class SubjectTracker {
     var boxSize: (width: Float, height: Float) { (box?.w ?? 0, box?.h ?? 0) }
 
     /// The frame it is on, drawn again in another view: every point it follows, and the box,
-    /// carried there by `map`, which takes and returns `[x0, y0, …]`. Nothing else it has learnt changes.
+    /// carried there by `map`, which takes and returns `[x0, y0, …]`. A point `map` sets to NaN is
+    /// lost. Nothing else it has learnt changes.
     func move(_ map: ([Float]) -> [Float], redrawn: FlowPyramid) {
         current = redrawn
         if let box = box {
             box.move(map)
-        } else {
-            position = map(position)
+            return
         }
+        let moved = map(position)
+        for i in alive.indices {
+            if moved[2 * i].isNaN || moved[2 * i + 1].isNaN {
+                alive[i] = false
+            } else {
+                position[2 * i] = moved[2 * i]
+                position[2 * i + 1] = moved[2 * i + 1]
+            }
+        }
+    }
+
+    /// For a box: its subject seen turned by `roll` radians from the way it was drawn (`SubjectBox.turn`).
+    func turnBox(_ roll: Double) {
+        box?.turn(roll)
     }
 
     /// Whether there is anything to follow on the start frame: nil if there is, else what has nothing.

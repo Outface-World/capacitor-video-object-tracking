@@ -26,8 +26,12 @@ final class SubjectBox {
     /// Frames from the start (about 1 s) in which that is settled: if too little moved otherwise by then, the box is its subject.
     static let decideWithin = 30
 
-    let w: Float
-    let h: Float
+    /// Its size as drawn.
+    private let drawnW: Float
+    private let drawnH: Float
+    /// Its size along the view's sides: the box round the drawn box turned by `turn`'s angle.
+    private(set) var w: Float
+    private(set) var h: Float
     private(set) var cx: Float
     private(set) var cy: Float
     /// The grid points' median correlation with the frame before, at the last step; 1 before any.
@@ -54,6 +58,8 @@ final class SubjectBox {
         self.aroundSubject = aroundSubject
         self.cx = cx
         self.cy = cy
+        drawnW = w
+        drawnH = h
         self.w = w
         self.h = h
         place = Array(repeating: 0, count: 2 * n)
@@ -69,6 +75,14 @@ final class SubjectBox {
         cx = centre[0]
         cy = centre[1]
         place = map(place)
+    }
+
+    /// Its subject seen turned by `roll` radians from the way it was drawn: its size becomes the box
+    /// round the drawn box turned so, always worked from the drawn size, so it never grows by steps.
+    func turn(_ roll: Double) {
+        let cos = abs(Foundation.cos(roll)), sin = abs(Foundation.sin(roll))
+        w = Float(Double(drawnW) * cos + Double(drawnH) * sin)
+        h = Float(Double(drawnW) * sin + Double(drawnH) * cos)
     }
 
     private func placePoint(_ i: Int) {

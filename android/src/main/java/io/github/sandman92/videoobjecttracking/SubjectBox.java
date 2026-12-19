@@ -38,8 +38,12 @@ final class SubjectBox {
      */
     static final int DECIDE_WITHIN = 30;
 
-    private final float w;
-    private final float h;
+    /** Its size as drawn. */
+    private final float drawnW;
+    private final float drawnH;
+    /** Its size along the view's sides: the box round the drawn box turned by {@link #turn}'s angle. */
+    private float w;
+    private float h;
     private float cx;
     private float cy;
     private final int n = GRID * GRID;
@@ -73,6 +77,8 @@ final class SubjectBox {
         this.aroundSubject = aroundSubject;
         this.cx = cx;
         this.cy = cy;
+        this.drawnW = w;
+        this.drawnH = h;
         this.w = w;
         this.h = h;
         for (int i = 0; i < n; i++) placePoint(i);
@@ -128,6 +134,17 @@ final class SubjectBox {
         cx = centre[0];
         cy = centre[1];
         map.apply(place);
+    }
+
+    /**
+     * Its subject seen turned by {@code roll} radians from the way it was drawn: its size becomes
+     * the box round the drawn box turned so, always worked from the drawn size, so it never grows by steps.
+     */
+    void turn(double roll) {
+        double cos = Math.abs(Math.cos(roll));
+        double sin = Math.abs(Math.sin(roll));
+        w = (float) (drawnW * cos + drawnH * sin);
+        h = (float) (drawnW * sin + drawnH * cos);
     }
 
     /** How much a point at {@code (x, y)} covers of the ellipse in the box: 1 at the middle, 0 on its edge and beyond. */

@@ -6,9 +6,8 @@ import Foundation
 final class SphereFollower: Follower {
     /// The view's side, pixels.
     static let viewSize = 480
-    /// The view is this many times as wide as the subject, as an angle, within the bounds below.
+    /// The view is this many times as wide as the subject, as an angle, within `viewDeg`'s bounds.
     static let viewPerSubject = 2.0
-    static let minViewDeg = 60.0
     static let maxViewDeg = 120.0
     /// The view turns once the subject's centre is this far from its middle, pixels.
     static let turnAfter = Double(viewSize) / 8
@@ -18,7 +17,13 @@ final class SphereFollower: Follower {
 
     private let tracker: SubjectTracker
     private let isBox: Bool
+    /// The first point the start view cannot place, which has nothing to follow.
+    private var unplaced: Int?
+    /// For a box: `uprightRoll` at its centre in the view it was drawn in; nil until one is known.
+    private var drawnRoll: Double?
     private(set) var view: Sphere.View
+    /// Whether `view` is upright, as `Sphere.View.look` and `uprightAt` point it.
+    private var upright = true
     /// The equirectangular frame it is on, drawn again when the view turns.
     private var frame: LumaFrame
 
@@ -33,8 +38,8 @@ final class SphereFollower: Follower {
             isBox = false
             region = Sphere.points(points)
         }
-        let fov = max(Self.minViewDeg, min(Self.maxViewDeg, Self.viewPerSubject * region.sizeDeg))
-        view = Sphere.View.look(region.centre, width: Self.viewSize, height: Self.viewSize, fov: fov)
+        view = Sphere.View.look(region.centre, width: Self.viewSize, height: Self.viewSize,
+                                fov: Self.viewDeg(region.sizeDeg, frameHeight: seed.height))
         frame = seed
         let pyramid = FlowPyramid(view.render(seed))
         if isBox {
@@ -42,10 +47,17 @@ final class SphereFollower: Follower {
             let box = Sphere.viewBox(view, region) ?? [-0.5, -0.5, Float(Self.viewSize), Float(Self.viewSize)]
             tracker = SubjectTracker(pyramid, boxAt: box[0] + box[2] / 2, box[1] + box[3] / 2, width: box[2], height: box[3],
                                      aroundSubject: true)
+            let c = tracker.centre(0)
+            drawnRoll = Self.uprightRoll(view, Double(c.x), Double(c.y))
         } else {
             var points: [Float] = []
-            for d in region.outline {
-                let at = view.project(d) ?? (x: view.centreX, y: view.centreY)
+            for (i, d) in region.outline.enumerated() {
+                var at = (x: view.centreX, y: view.centreY)
+                if let placed = view.project(d) {
+                    at = placed
+                } else if unplaced == nil {
+                    unplaced = i
+                }
                 points.append(Float(at.x))
                 points.append(Float(at.y))
             }
@@ -53,13 +65,44 @@ final class SphereFollower: Follower {
         }
     }
 
-    func nothingToFollow() -> SubjectTracker.Nothing? { tracker.nothingToFollow() }
+    /// The view's angle for a subject `sizeDeg` across on a frame `frameHeight` high: never so narrow
+    /// that its middle samples the frame finer than the frame's own pixels, which would leave a
+    /// point's patch too smooth to follow.
+    static func viewDeg(_ sizeDeg: Double, frameHeight: Int) -> Double {
+        let coarsest = 2 * atan(Double(viewSize) / 2 * Double.pi / Double(frameHeight)) / Sphere.rad
+        return min(maxViewDeg, max(coarsest, viewPerSubject * sizeDeg))
+    }
+
+    func nothingToFollow() -> SubjectTracker.Nothing? {
+        if let unplaced { return .point(unplaced) }
+        return tracker.nothingToFollow()
+    }
 
     func step(_ next: LumaFrame) -> Bool {
         let on = tracker.step(FlowPyramid(view.render(next)))
         frame = next
-        if on { turn() }
+        // An upright view holds a standing subject upright wherever it is in it; one turned the shortest way does not.
+        if on && (turn() || !upright) && isBox { turnBox() }
         return on
+    }
+
+    /// Turn the box with the way up where it now is in the view (`uprightRoll`).
+    private func turnBox() {
+        let c = tracker.centre(0)
+        guard let roll = Self.uprightRoll(view, Double(c.x), Double(c.y)) else { return }
+        if drawnRoll == nil { drawnRoll = roll }
+        tracker.turnBox(roll - (drawnRoll ?? roll))
+    }
+
+    /// How far `view` is turned at its pixel `(x, y)` from upright, where up is towards the point
+    /// overhead, radians; nil on that point or the one underfoot, where no way is up. The box turns
+    /// with it, so a subject that stands upright keeps an upright box after a turn.
+    static func uprightRoll(_ view: Sphere.View, _ x: Double, _ y: Double) -> Double? {
+        let c = view.ray(x, y)
+        guard abs(c.y) <= 1 - 1e-9, let north = Sphere.unit(Direction(-c.y * c.x, 1 - c.y * c.y, -c.y * c.z)),
+              let step = Sphere.unit(c + 1e-3 * north),
+              let a = view.project(c), let b = view.project(step) else { return nil }
+        return atan2(b.x - a.x, a.y - b.y)
     }
 
     /// The direction of the subject's centre: the box's, or the mean of the points still followed.
@@ -76,24 +119,31 @@ final class SphereFollower: Follower {
         return Sphere.unit(sum) ?? view.forward
     }
 
-    /// Point the view at the subject once it has drifted from the middle, carrying the tracker over.
-    private func turn() {
+    /// Point the view at the subject once it has drifted from the middle, carrying the tracker over. Returns whether it turned.
+    private func turn() -> Bool {
         let centre = centre()
-        guard let at = view.project(centre) else { return }
-        if hypot(at.x - view.centreX, at.y - view.centreY) <= Self.turnAfter { return }
+        guard let at = view.project(centre) else { return false }
+        if hypot(at.x - view.centreX, at.y - view.centreY) <= Self.turnAfter { return false }
         let from = view
-        let to = abs(Sphere.pitch(centre)) < Self.uprightWithin ? view.uprightAt(centre) : view.turnedTo(centre)
+        upright = abs(Sphere.pitch(centre)) < Self.uprightWithin
+        let to = upright ? view.uprightAt(centre) : view.turnedTo(centre)
+        let isBox = isBox
         tracker.move({ xy in
             var out = xy
             for i in 0..<(xy.count / 2) {
                 if let p = to.project(from.ray(Double(xy[2 * i]), Double(xy[2 * i + 1]))) {
                     out[2 * i] = Float(p.x)
                     out[2 * i + 1] = Float(p.y)
+                } else if !isBox {
+                    // A point the new view cannot place is lost.
+                    out[2 * i] = .nan
+                    out[2 * i + 1] = .nan
                 }
             }
             return out
         }, redrawn: FlowPyramid(to.render(frame)))
         view = to
+        return true
     }
 
     func row(timeUs: Int64) -> TrackRow {

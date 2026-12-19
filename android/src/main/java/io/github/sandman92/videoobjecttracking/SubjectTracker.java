@@ -110,11 +110,11 @@ final class SubjectTracker {
     }
 
     float boxWidth() {
-        return boxW;
+        return box.width();
     }
 
     float boxHeight() {
-        return boxH;
+        return box.height();
     }
 
     /** For a box: whether it was found to be mostly background and follows its subject alone. */
@@ -147,12 +147,28 @@ final class SubjectTracker {
 
     /**
      * The frame it is on, drawn again in another view: every point it follows, and the box,
-     * carried there by {@code map}. Nothing else it has learnt changes.
+     * carried there by {@code map}. A point {@code map} sets to NaN is lost. Nothing else it has learnt changes.
      */
     void move(PointMap map, OpticalFlow.Pyramid redrawn) {
         current = redrawn;
-        if (isBox) box.move(map);
-        else map.apply(position);
+        if (isBox) {
+            box.move(map);
+            return;
+        }
+        float[] was = position.clone();
+        map.apply(position);
+        for (int i = 0; i < alive.length; i++) {
+            if (Float.isNaN(position[2 * i]) || Float.isNaN(position[2 * i + 1])) {
+                alive[i] = false;
+                position[2 * i] = was[2 * i];
+                position[2 * i + 1] = was[2 * i + 1];
+            }
+        }
+    }
+
+    /** For a box: its subject seen turned by {@code roll} radians from the way it was drawn ({@link SubjectBox#turn}). */
+    void turnBox(double roll) {
+        box.turn(roll);
     }
 
     /** Move on to {@code next}. Returns whether anything is still followed. */

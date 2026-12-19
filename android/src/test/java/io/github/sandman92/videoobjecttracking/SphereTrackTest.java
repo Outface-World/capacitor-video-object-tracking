@@ -21,6 +21,17 @@ public class SphereTrackTest {
     static final double DIRECTION_BOUND = 3;
     /** A row's field of view is at most this many times the card's size. */
     static final double FOV_BOUND = 2;
+    /**
+     * How far outside a row's field of view a corner of the card may lie, degrees: the field of
+     * view has no margin, and the tracker carries the start box at its size as the card turns in the view.
+     */
+    static final double HOLD_SLACK = 1;
+    /**
+     * How far outside a row's box of the frame a corner of the card may lie on the path near the
+     * point overhead, degrees: the box keeps its drawn shape while the view is upright, and the card
+     * leans in an upright view away from its middle, most near the poles.
+     */
+    static final double NEAR_POLE_BOX_SLACK = 4.5;
     static final int WIDTH = 1280;
     static final int HEIGHT = 640;
     static final int FRAMES = 91;
@@ -61,9 +72,15 @@ public class SphereTrackTest {
     }
 
     private static void checkBoxTrack(SphereScene.Path path, int seed) throws Exception {
+        checkBoxTrack(path, seed, -1);
+    }
+
+    /** The same, and with {@code boxSlack} 0 or more, the row's box of the frame holds the card to within that many degrees. */
+    private static void checkBoxTrack(SphereScene.Path path, int seed, double boxSlack) throws Exception {
         SphereScene scene = new SphereScene(path, WIDTH, HEIGHT, FRAMES);
         double worst = 0;
         double widest = 0;
+        double farthest = Double.NEGATIVE_INFINITY;
         for (TrackRow row : boxRows(scene, seed)) {
             String at = path + " from frame " + seed + ", at " + row.timeUs + " us";
             assertTrue("lost: " + at, row.anyTracked());
@@ -75,12 +92,43 @@ public class SphereTrackTest {
             assertTrue("direction " + off + "° off: " + at, off <= DIRECTION_BOUND);
             // The field of view holds every corner of the card, and is at most twice its size.
             for (double[] corner : scene.corners(frame)) {
-                assertTrue("a corner outside the field of view: " + at, Sphere.angle(found, corner) <= row.sphere[2] / 2 + 1e-6);
+                double outside = Sphere.angle(found, corner) - row.sphere[2] / 2;
+                farthest = Math.max(farthest, outside);
+                assertTrue("a corner " + outside + "° outside the field of view: " + at, outside <= HOLD_SLACK);
+            }
+            if (boxSlack >= 0) {
+                for (double[] corner : scene.corners(frame)) {
+                    assertTrue("a corner outside the row's box: " + at, inside(row.values, corner, boxSlack));
+                }
             }
             widest = Math.max(widest, row.sphere[2] / scene.sizeDeg());
             assertTrue("field of view " + row.sphere[2] + "°: " + at, row.sphere[2] <= FOV_BOUND * scene.sizeDeg());
         }
-        System.out.println(path + " box from " + seed + ": worst " + worst + "°, widest " + widest + " × the card");
+        System.out.println(
+            path +
+                " box from " +
+                seed +
+                ": worst " +
+                worst +
+                "°, widest " +
+                widest +
+                " × the card, a corner at most " +
+                farthest +
+                "° outside"
+        );
+    }
+
+    /** Whether {@code d} lies in {@code box} of the frame, {@code x + width} perhaps past 1, to within {@code slackDeg}. */
+    private static boolean inside(float[] box, double[] d, double slackDeg) {
+        double pitch = Sphere.pitch(d);
+        double top = 90 - 180 * box[1];
+        double bottom = 90 - 180 * (box[1] + box[3]);
+        if (pitch > top + slackDeg || pitch < bottom - slackDeg) return false;
+        double x = (Sphere.yaw(d) + 180) / 360;
+        double from = x - box[0];
+        from -= Math.floor(from);
+        double slack = slackDeg / 360 / Math.max(1e-6, Math.cos(pitch * Sphere.RAD));
+        return from <= box[2] + slack || from >= 1 - slack;
     }
 
     @Test
@@ -107,6 +155,13 @@ public class SphereTrackTest {
     public void aBoxIsFollowedUnderThePointStraightUnderfoot() throws Exception {
         checkBoxTrack(SphereScene.Path.UNDERFOOT, 0);
         checkBoxTrack(SphereScene.Path.UNDERFOOT, FRAMES - 1);
+    }
+
+    @Test
+    public void aTallBoxTurnsWithTheViewOnAPathThatPassesNearThePointOverhead() throws Exception {
+        // Where the view turns the shortest way the card turns in it, and the box with it.
+        checkBoxTrack(SphereScene.Path.NEAR_POLE, 0, NEAR_POLE_BOX_SLACK);
+        checkBoxTrack(SphereScene.Path.NEAR_POLE, FRAMES - 1, NEAR_POLE_BOX_SLACK);
     }
 
     @Test

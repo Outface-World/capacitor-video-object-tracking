@@ -15,7 +15,9 @@ final class SphereScene {
         ABOVE,
         BELOW,
         OVERHEAD,
-        UNDERFOOT;
+        UNDERFOOT,
+        /** Along a great circle whose highest point is 80° up, the card upright: not in {@code scene.mjs}. */
+        NEAR_POLE;
 
         double[][] at(double t) {
             switch (this) {
@@ -25,6 +27,14 @@ final class SphereScene {
                     return latitude(60, 120 + 120 * t);
                 case BELOW:
                     return latitude(-60, 120 + 120 * t);
+                case NEAR_POLE: {
+                    double a = (-45 + 90 * t) * Sphere.RAD;
+                    double[] peak = Sphere.direction(0, 80);
+                    return new double[][] {
+                        { Math.sin(a), Math.cos(a) * peak[1], Math.cos(a) * peak[2] },
+                        { 0, 1, 0 }
+                    };
+                }
                 case OVERHEAD: {
                     double a = (45 + 90 * t) * Sphere.RAD;
                     return new double[][] {
