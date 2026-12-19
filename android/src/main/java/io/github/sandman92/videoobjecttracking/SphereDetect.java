@@ -1,7 +1,11 @@
 package io.github.sandman92.videoobjecttracking;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -58,6 +62,8 @@ final class SphereDetect {
      * only if the smaller is more than this share of the larger: a far smaller one is a subject inside the other.
      */
     static final double PIECE_SIZE = 0.1;
+    /** {@link #cannotJoin} uses the region an outline can reach only for outlines within this angle, radians, of the middle of the view between them. */
+    static final double BOUND_LIMIT = 80 * Sphere.RAD;
 
     /** One subject on the sphere. */
     static final class Found {
@@ -163,6 +169,8 @@ final class SphereDetect {
      * and confidence asked for.
      */
     static List<Found> detect(List<Sphere.View> views, Model model, int maxResults) throws Exception {
+        // merge keeps each group's views in the bits of a long.
+        if (views.size() > Long.SIZE) throw new IllegalArgumentException("more than " + Long.SIZE + " views");
         List<Found> all = new ArrayList<>();
         for (int v = 0; v < views.size(); v++) {
             for (YoloxDecoder.Detection d : model.run(views.get(v))) all.add(found(views.get(v), v, d));
@@ -202,14 +210,40 @@ final class SphereDetect {
     static List<Found> merge(List<Found> all, int maxResults) {
         List<Found> order = new ArrayList<>(all);
         order.sort((a, b) -> a.whole != b.whole ? (a.whole ? -1 : 1) : Double.compare(a.offAxis, b.offAxis));
-        Pair[][] pairs = pairs(order);
-        List<List<Integer>> groups = oneLabelGroups(pairs);
-        joinGroups(groups, pairs);
+        List<List<Edge>> edges = edges(order);
+        int n = order.size();
+        int[] groupOf = new int[n];
+        long[] views = new long[n];
+        List<List<Integer>> groups = new ArrayList<>();
+        // The first stage: each detection, in order, joins the group it overlaps best of its own label, the earliest on a tie.
+        for (int i = 0; i < n; i++) {
+            long seen = 1L << order.get(i).view;
+            int into = -1;
+            double bestIou = -1;
+            for (Edge e : edges.get(i)) {
+                int g = groupOf[e.other];
+                if (!e.pair.oneLabel || (views[g] & seen) != 0) continue;
+                if (e.pair.iou > bestIou || (e.pair.iou == bestIou && g < into)) {
+                    bestIou = e.pair.iou;
+                    into = g;
+                }
+            }
+            if (into < 0) {
+                into = groups.size();
+                groups.add(new ArrayList<>());
+            }
+            groups.get(into).add(i);
+            views[into] |= seen;
+            groupOf[i] = into;
+        }
+        boolean[] left = joinGroups(groups, views, groupOf, edges);
         List<Found> out = new ArrayList<>(groups.size());
-        for (List<Integer> g : groups) {
-            int first = g.get(0);
+        for (int g = 0; g < groups.size(); g++) {
+            if (!left[g]) continue;
+            List<Integer> members = groups.get(g);
+            int first = members.get(0);
             int best = first;
-            for (int i : g) {
+            for (int i : members) {
                 first = Math.min(first, i);
                 if (order.get(i).confidence > order.get(best).confidence) best = i;
             }
@@ -219,86 +253,129 @@ final class SphereDetect {
         return out.size() > maxResults ? new ArrayList<>(out.subList(0, maxResults)) : out;
     }
 
-    /** Every two of {@code order} compared; null on the diagonal. */
-    private static Pair[][] pairs(List<Found> order) {
+    /** An earlier detection, by its place in the order, from another view, and how the two compare. */
+    private static final class Edge {
+
+        final int other;
+        final Pair pair;
+
+        Edge(int other, Pair pair) {
+            this.other = other;
+            this.pair = pair;
+        }
+    }
+
+    /** For each of {@code order}, the earlier ones from other views that it may be one subject with. */
+    private static List<List<Edge>> edges(List<Found> order) {
         int n = order.size();
-        Pair[][] pairs = new Pair[n][n];
+        double[] reach = new double[n];
+        for (int i = 0; i < n; i++) reach[i] = reach(order.get(i));
+        List<List<Edge>> edges = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
+            Found a = order.get(i);
+            List<Edge> earlier = new ArrayList<>();
             for (int j = 0; j < i; j++) {
-                pairs[i][j] = pair(order.get(i), order.get(j));
-                pairs[j][i] = pairs[i][j];
+                Found b = order.get(j);
+                if (a.view == b.view || cannotJoin(a, reach[i], b, reach[j])) continue;
+                Pair p = pair(a, b);
+                if (p.oneLabel || p.anyLabel) earlier.add(new Edge(j, p));
             }
+            edges.add(earlier);
         }
-        return pairs;
+        return edges;
     }
 
-    /** The first stage: each detection, in order, joins the group it overlaps best by the decoder's rule or of its own label. */
-    private static List<List<Integer>> oneLabelGroups(Pair[][] pairs) {
-        List<List<Integer>> groups = new ArrayList<>();
-        for (int i = 0; i < pairs.length; i++) {
-            List<Integer> into = null;
-            double bestIou = -1;
-            for (List<Integer> g : groups) {
-                double iou = joins(pairs, List.of(i), g, true);
-                if (iou > bestIou) {
-                    bestIou = iou;
-                    into = g;
-                }
-            }
-            if (into == null) {
-                into = new ArrayList<>();
-                groups.add(into);
-            }
-            into.add(i);
-        }
-        return groups;
-    }
-
-    /** The second stage: two groups join, the best pair first, while any pair can. */
-    private static void joinGroups(List<List<Integer>> groups, Pair[][] pairs) {
-        while (true) {
-            int bestA = -1;
-            int bestB = -1;
-            double bestIou = -1;
-            for (int a = 0; a < groups.size(); a++) {
-                for (int b = a + 1; b < groups.size(); b++) {
-                    double iou = joins(pairs, groups.get(a), groups.get(b), false);
-                    if (iou > bestIou) {
-                        bestIou = iou;
-                        bestA = a;
-                        bestB = b;
-                    }
-                }
-            }
-            if (bestA < 0) return;
-            groups.get(bestA).addAll(groups.remove(bestB));
-        }
-    }
-
-    /** Two detections' boxes compared in a view pointed between them. */
-    private static final class Pair {
+    /** Two groups that may join, and the best IoU of a pair between them. */
+    private static final class Join implements Comparable<Join> {
 
         final double iou;
-        /** Whether one view holds both as two subjects: they are never one. */
-        final boolean apart;
-        /** Whether they are one subject in the first stage: by the decoder's rule in one view, or of one label from two views. */
+        final int a;
+        final int b;
+
+        Join(double iou, int a, int b) {
+            this.iou = iou;
+            this.a = a;
+            this.b = b;
+        }
+
+        /** The best IoU first, then the earliest groups, as a scan of every two groups in order picks. */
+        @Override
+        public int compareTo(Join o) {
+            if (iou != o.iou) return Double.compare(o.iou, iou);
+            return a != o.a ? Integer.compare(a, o.a) : Integer.compare(b, o.b);
+        }
+    }
+
+    /**
+     * The second stage: two groups join, the best pair first, while any pair can; the earlier group
+     * takes the later's members after its own. Returns which groups are left.
+     */
+    private static boolean[] joinGroups(List<List<Integer>> groups, long[] views, int[] groupOf, List<List<Edge>> edges) {
+        int count = groups.size();
+        List<Map<Integer, Double>> best = new ArrayList<>(count);
+        for (int g = 0; g < count; g++) best.add(new HashMap<>());
+        for (int i = 0; i < edges.size(); i++) {
+            for (Edge e : edges.get(i)) {
+                int g = groupOf[i];
+                int h = groupOf[e.other];
+                if (!e.pair.anyLabel || g == h) continue;
+                best.get(g).merge(h, e.pair.iou, Math::max);
+                best.get(h).merge(g, e.pair.iou, Math::max);
+            }
+        }
+        PriorityQueue<Join> joins = new PriorityQueue<>();
+        for (int g = 0; g < count; g++) {
+            for (Map.Entry<Integer, Double> e : best.get(g).entrySet()) {
+                if (g < e.getKey()) joins.add(new Join(e.getValue(), g, e.getKey()));
+            }
+        }
+        boolean[] left = new boolean[count];
+        Arrays.fill(left, true);
+        while (!joins.isEmpty()) {
+            Join j = joins.poll();
+            if (!left[j.a] || !left[j.b] || (views[j.a] & views[j.b]) != 0) continue;
+            // A join whose groups have since joined others has a newer entry.
+            Double now = best.get(j.a).get(j.b);
+            if (now == null || now.doubleValue() != j.iou) continue;
+            groups.get(j.a).addAll(groups.get(j.b));
+            views[j.a] |= views[j.b];
+            left[j.b] = false;
+            Map<Integer, Double> into = best.get(j.a);
+            into.remove(j.b);
+            for (Map.Entry<Integer, Double> e : best.get(j.b).entrySet()) {
+                int c = e.getKey();
+                if (c == j.a) continue;
+                best.get(c).remove(j.b);
+                double iou = Math.max(into.getOrDefault(c, -1.0), e.getValue());
+                into.put(c, iou);
+                best.get(c).put(j.a, iou);
+                joins.add(new Join(iou, Math.min(j.a, c), Math.max(j.a, c)));
+            }
+            best.set(j.b, new HashMap<>());
+        }
+        return left;
+    }
+
+    /** Two detections from two views, their boxes compared in a view pointed between them. */
+    static final class Pair {
+
+        final double iou;
+        /** Whether they are one subject in the first stage: of one label, past {@link #SAME_LABEL_IOU} or one inside the other. */
         final boolean oneLabel;
-        /** Whether they are one subject in the second stage, whatever their labels: from two views, past {@link #SAME_LABEL_IOU}, or one inside the other and alike in size. */
+        /** Whether they are one subject in the second stage, whatever their labels: past {@link #SAME_LABEL_IOU}, or one inside the other and alike in size. */
         final boolean anyLabel;
 
-        Pair(double iou, boolean apart, boolean oneLabel, boolean anyLabel) {
+        Pair(double iou, boolean oneLabel, boolean anyLabel) {
             this.iou = iou;
-            this.apart = apart;
             this.oneLabel = oneLabel;
             this.anyLabel = anyLabel;
         }
     }
 
-    private static Pair pair(Found a, Found b) {
-        // The decoder has dropped every box of a view past its thresholds: two left in one view are two subjects.
-        if (a.view == b.view) return new Pair(0, true, false, false);
+    /** {@code a} and {@code b}, seen by two views, compared. */
+    static Pair pair(Found a, Found b) {
         double[] o = overlap(a, b);
-        if (o == null) return new Pair(0, false, false, false);
+        if (o == null) return new Pair(0, false, false);
         double iou = o[0] / (o[1] + o[2] - o[0]);
         boolean sameLabel = a.label.equals(b.label);
         boolean whole = a.whole && b.whole;
@@ -306,23 +383,82 @@ final class SphereDetect {
         boolean inside = o[0] > (whole ? SAME_LABEL_INSIDE : CUT_INSIDE) * smaller;
         boolean alike = inside && smaller > PIECE_SIZE * Math.max(o[1], o[2]);
         boolean joined = iou > SAME_LABEL_IOU || alike;
-        return new Pair(iou, false, sameLabel && (joined || inside), joined);
+        return new Pair(iou, sameLabel && (joined || inside), joined);
+    }
+
+    /** The largest angle from {@code f}'s centre to its outline, radians. */
+    static double reach(Found f) {
+        double reach = 0;
+        for (double[] d : f.outline) reach = Math.max(reach, Sphere.angle(f.centre, d) * Sphere.RAD);
+        return reach;
     }
 
     /**
-     * The best IoU of a pair that joins groups {@code g} and {@code h} in the first stage
-     * ({@code oneLabel}) or the second, or -1 where none does or one view holds a member of each as two subjects.
+     * Whether {@link #pair} finds {@code a} and {@code b} one subject in neither stage, from their
+     * centres, {@code reachA} and {@code reachB}, the radians their outlines lie within, and their
+     * corners. How-it-works → "Merging" has the bounds.
      */
-    private static double joins(Pair[][] pairs, List<Integer> g, List<Integer> h, boolean oneLabel) {
-        double best = -1;
-        for (int i : g) {
-            for (int j : h) {
-                Pair p = pairs[i][j];
-                if (p.apart) return -1;
-                if (oneLabel ? p.oneLabel : p.anyLabel) best = Math.max(best, p.iou);
-            }
+    static boolean cannotJoin(Found a, double reachA, Found b, double reachB) {
+        double cos = Sphere.dot(a.centre, b.centre);
+        if (cos <= 0) return true;
+        double half = Math.acos(Math.min(1, cos)) / 2;
+        if (half + reachA < BOUND_LIMIT && half + reachB < BOUND_LIMIT) {
+            double[] ra = region(half, reachA);
+            double[] rb = region(half, reachB);
+            // Each region's box lies within its half-diagonal of its middle, across and down.
+            double apart = (ra[0] + ra[1]) / 2 + (rb[0] + rb[1]) / 2;
+            double reach = Math.hypot((ra[1] - ra[0]) / 2, ra[2]) + Math.hypot((rb[1] - rb[0]) / 2, rb[2]);
+            if (apart >= Math.sqrt(2) * reach) return true;
         }
-        return best;
+        double[] between = Sphere.unit(new double[] { a.centre[0] + b.centre[0], a.centre[1] + b.centre[1], a.centre[2] + b.centre[2] });
+        Sphere.View view = Sphere.View.look(between, 2, 2, 90);
+        double[] p = cornerBox(view, a.outline);
+        double[] q = cornerBox(view, b.outline);
+        // A corner behind the view is a point of the outline that overlap finds behind it too.
+        if (p == null || q == null) return true;
+        // overlap's boxes hold these, and pass them by rounding at most.
+        double spare = 1e-9 * (1 + Math.max(Math.max(p[2] - p[0], p[3] - p[1]), Math.max(q[2] - q[0], q[3] - q[1])));
+        double w = Math.min(p[2], q[2]) - Math.max(p[0], q[0]) + 2 * spare;
+        double h = Math.min(p[3], q[3]) - Math.max(p[1], q[1]) + 2 * spare;
+        if (w <= 0 || h <= 0) return true;
+        double both = w * h;
+        double areaA = (p[2] - p[0]) * (p[3] - p[1]);
+        double areaB = (q[2] - q[0]) * (q[3] - q[1]);
+        double union = Math.max(areaA + areaB - both, Math.max(areaA, areaB));
+        if (union <= 0) return false;
+        if (both / union > SAME_LABEL_IOU) return false;
+        boolean inside = both > (a.whole && b.whole ? SAME_LABEL_INSIDE : CUT_INSIDE) * Math.min(areaA, areaB);
+        if (a.label.equals(b.label)) return !inside;
+        double mostA = (p[2] - p[0] + 2 * spare) * (p[3] - p[1] + 2 * spare);
+        double mostB = (q[2] - q[0] + 2 * spare) * (q[3] - q[1] + 2 * spare);
+        return !(inside && Math.min(mostA, mostB) > PIECE_SIZE * Math.max(areaA, areaB));
+    }
+
+    /**
+     * {@code [near, far, across]}: a box whose centre is {@code half} radians from the view's
+     * middle and whose outline lies within {@code reach} of it lies from {@code near} to {@code far}
+     * from the middle along the line through its centre, and within {@code across} of that line.
+     */
+    private static double[] region(double half, double reach) {
+        double near = Math.tan(half - reach);
+        double far = Math.tan(half + reach);
+        double across = Math.sin(reach) / Math.cos(half + reach);
+        double spare = 1e-9 * (1 + Math.abs(far));
+        return new double[] { near - spare, far + spare, across + spare };
+    }
+
+    /** {@code [left, top, right, bottom]} round the corners of {@code outline} in {@code view}; null where one is behind it. */
+    private static double[] cornerBox(Sphere.View view, double[][] outline) {
+        double[] b = { Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY };
+        double[] at = new double[2];
+        for (int k : Sphere.OUTLINE_CORNERS) {
+            if (!view.project(outline[k], at)) return null;
+            b[0] = Math.min(b[0], at[0]);
+            b[1] = Math.min(b[1], at[1]);
+            b[2] = Math.max(b[2], at[0]);
+            b[3] = Math.max(b[3], at[1]);
+        }
+        return b;
     }
 
     /**

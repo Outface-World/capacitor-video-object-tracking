@@ -265,6 +265,10 @@ enum Sphere {
     }
 
     /// Directions round the box of `view` with centre `(cx, cy)` and size `w × h`, pixels.
+    /// The places in `outline` of the box's four corners. The rest lie on the straight edges between
+    /// them, which any view shows straight.
+    static let outlineCorners = [0, 1, 3, 4 * edgeSamples + 1]
+
     static func outline(_ view: View, _ cx: Double, _ cy: Double, _ w: Double, _ h: Double) -> [Direction] {
         var out: [Direction] = []
         out.reserveCapacity(4 * (edgeSamples + 1))

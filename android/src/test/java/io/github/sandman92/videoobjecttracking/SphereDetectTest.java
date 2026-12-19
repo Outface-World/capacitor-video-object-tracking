@@ -24,7 +24,7 @@ public class SphereDetectTest {
      * the label and confidence views pointed above the horizon give it, as a model may name one
      * subject differently seen from another angle.
      */
-    private static final class Card {
+    static final class Card {
 
         final double[][] corners;
         final String label;
@@ -87,7 +87,7 @@ public class SphereDetectTest {
     }
 
     /** Sees each card whose corners are all ahead of the view and at least a third of whose box is in it. */
-    private static SphereDetect.Model seeing(List<Sphere.View> views, Card... cards) {
+    static SphereDetect.Model seeing(List<Sphere.View> views, Card... cards) {
         return (view) -> {
             List<YoloxDecoder.Detection> out = new ArrayList<>();
             double[] at = new double[2];
@@ -136,7 +136,7 @@ public class SphereDetectTest {
     }
 
     /** {@code found}, the surest first, less any box the decoder would drop in one view: past 0.7 of a kept one, or 0.45 of one of its label. */
-    private static List<YoloxDecoder.Detection> decoded(List<YoloxDecoder.Detection> found) {
+    static List<YoloxDecoder.Detection> decoded(List<YoloxDecoder.Detection> found) {
         List<YoloxDecoder.Detection> order = new ArrayList<>(found);
         order.sort((a, b) -> Float.compare(b.confidence, a.confidence));
         List<YoloxDecoder.Detection> kept = new ArrayList<>();
@@ -213,7 +213,7 @@ public class SphereDetectTest {
     }
 
     /** A card {@code 2 × halfWide} by {@code 2 × halfHigh} degrees across its middle, its centre at {@code yaw}, {@code pitch}, upright. */
-    private static Card card(double yaw, double pitch, double halfWide, double halfHigh, String label, float confidence) {
+    static Card card(double yaw, double pitch, double halfWide, double halfHigh, String label, float confidence) {
         double[] c = Sphere.direction(yaw, pitch);
         double[] up = Sphere.direction(yaw, pitch + 90);
         double[] right = Sphere.cross(up, c);
@@ -423,7 +423,10 @@ public class SphereDetectTest {
     public void rowM23ASubjectOfOneLabelInsideAnotherSeenByAnotherViewIsJoinedToIt() throws Exception {
         Card adult = card(30, 0, 8, 15, "person", 0.8f).seenOnlyBy(1);
         // A child 8° by 14° before the adult, and a person 2° square inside it.
-        for (Card inner : new Card[] { card(30, -6, 4, 7, "person", 0.7f).seenOnlyBy(0), card(30, 4, 1, 1, "person", 0.7f).seenOnlyBy(0) }) {
+        for (Card inner : new Card[] {
+            card(30, -6, 4, 7, "person", 0.7f).seenOnlyBy(0),
+            card(30, 4, 1, 1, "person", 0.7f).seenOnlyBy(0)
+        }) {
             List<SphereDetect.Found> found = detect(100, adult, inner);
             checkJoined(found, "person", 30, 0);
             assertEquals(0.8f, found.get(0).confidence, 1e-6);

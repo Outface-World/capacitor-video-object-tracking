@@ -329,6 +329,12 @@ final class Sphere {
         return new float[] { (float) left, (float) top, (float) (right - left), (float) (bottom - top) };
     }
 
+    /**
+     * The places in {@link #outline} of the box's four corners. The rest lie on the straight edges
+     * between them, which any view shows straight.
+     */
+    static final int[] OUTLINE_CORNERS = { 0, 1, 3, 4 * EDGE_SAMPLES + 1 };
+
     /** Directions round the box of {@code view} with centre {@code (cx, cy)} and size {@code w × h}, pixels. */
     static double[][] outline(View view, double cx, double cy, double w, double h) {
         double[][] out = new double[4 * (EDGE_SAMPLES + 1)][];

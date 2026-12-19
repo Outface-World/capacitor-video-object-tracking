@@ -15,7 +15,7 @@ final class SphereDetectTests: XCTestCase {
     }
 
     /// A model that sees each card whose corners are all ahead of the view and a third of whose box is in it.
-    private static func seeing(_ cards: [(corners: [Direction], label: String, confidence: Float)]) -> (Sphere.View) -> [Detection] {
+    static func seeing(_ cards: [(corners: [Direction], label: String, confidence: Float)]) -> (Sphere.View) -> [Detection] {
         { view in
             decoded(cards.compactMap { card -> Detection? in
                 var points: [(x: Double, y: Double)] = []
@@ -37,7 +37,7 @@ final class SphereDetectTests: XCTestCase {
     }
 
     /// `found`, the surest first, less any box the decoder would drop in one view: past 0.7 of a kept one, or 0.45 of one of its label.
-    private static func decoded(_ found: [Detection]) -> [Detection] {
+    static func decoded(_ found: [Detection]) -> [Detection] {
         var kept: [Detection] = []
         for d in found.sorted(by: { $0.confidence > $1.confidence }) {
             let dropped = kept.contains { k in
@@ -108,7 +108,7 @@ final class SphereDetectTests: XCTestCase {
 
     /// A card the model sees: seen only by the views `seenBy` (all where nil), and named `other`
     /// by the views it lists and `label` by the rest.
-    private struct Card {
+    struct Card {
         let corners: [Direction]
         let label: String
         let confidence: Float
@@ -144,10 +144,15 @@ final class SphereDetectTests: XCTestCase {
         }
     }
 
-    /// The labels `detect()` finds among `cards`, the most confident first.
+    /// What `detect()` finds among `cards`, the most confident first.
     private static func found(_ cards: [Card]) -> [SphereDetect.Found] {
+        SphereDetect.detect(SphereDetect.views(width: 416, height: 416), maxResults: 100, model(cards))
+    }
+
+    /// A model that sees `cards`, each by the views that see it and under the name each gives it.
+    static func model(_ cards: [Card]) -> (Sphere.View) -> [Detection] {
         let views = SphereDetect.views(width: 416, height: 416)
-        return SphereDetect.detect(views, maxResults: 100) { view in
+        return { view in
             let index = views.firstIndex { $0.forward == view.forward }!
             return decoded(cards.flatMap { card -> [Detection] in
                 guard card.seenBy?.contains(index) ?? true else { return [] }
