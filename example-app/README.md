@@ -4,7 +4,8 @@ A small Capacitor 8 app for trying the plugin on a device, an emulator or a simu
 
 The line under the buttons is what `deviceInfo()` answers.
 
-1. **Pick a video** from the device, **Use the generated clip** or **Use the object clip**.
+1. **Pick a video** from the device, **Use the generated clip**, **Use the object clip** or **Use
+   the cover clip**.
 2. Pause on a frame. Choose **Box** and drag a box round the subject, or choose **Points** and tap
    up to three points on it. **Clear** starts again.
 3. **Track** starts a streaming track from that frame. The bar shows its progress and **Cancel**
@@ -22,6 +23,20 @@ To detect:
 3. Pause on a frame and **Detect**. The boxes found are drawn with their label and confidence, and
    the line says how long `detect()` took.
 4. Tap a box to track it from the frame `detect()` used. The finished track names the label.
+
+To find a lost subject again:
+
+1. Load the test model, then turn on **Find again**. It is off while no model is loaded.
+2. **Threshold** is how much a detection must look like the subject to be taken for it, 0.7 when
+   left as it is. **Limit, s** is how long to look after each loss, in seconds of video; left
+   empty, the plugin looks to the end of the clip.
+3. Use the cover clip, draw a box round the chair on the first frame, or detect and tap it, and
+   **Track**. A points track goes without find-again, since points cannot be found again.
+4. Play the video. The box goes while the panel hides the chair: no row covers the gap, so nothing
+   is drawn there. The box on the frame where the chair is found again is green. The line at the
+   bottom says how many times the subject was found again.
+5. The line above **Track** says whether find-again is on, and once it is off, the reason and why.
+   Draw a box over empty ground to see it go off with `no-detection-under-box`.
 
 ## The models
 
@@ -78,8 +93,13 @@ a box round the card, and again with three points on it.
   zip, to files.
 - `fflate` to unpack a picked zip.
 
-## The object clip
+## The object clip and the cover clip
 
-`npm run fixtures:object` at the root makes the clip from `test-fixtures/object/`: a chair cut out
-of a photograph, moving over a generated background. The app copies it as it copies the generated
-clip.
+`npm run fixtures:object` at the root makes the object clip from `test-fixtures/object/`: a chair
+cut out of a photograph, moving over a generated background. `npm run fixtures:cover` makes the
+cover clip there: a chair cut out of another photograph moves along the top of the frame, passes
+behind a striped panel and comes out on the other side. The app copies each as it copies the
+generated clip.
+
+The README's find-again measurements are filled from the cover clip: a box round the chair on the
+first frame, tracked with find-again on and off.
