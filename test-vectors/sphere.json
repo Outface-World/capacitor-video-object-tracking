@@ -1,5 +1,5 @@
 {
-  "about": "Directions and boxes on the sphere of an equirectangular frame, worked out by hand. Degrees; fractions of the frame from its top left. A view is pointed at its yaw and pitch, upright, `fieldOfView` across its shorter side, and a box in it is given by its centre and size in pixel centres (the view's middle is at ((width - 1) / 2, (height - 1) / 2)). A box's `fieldOfView` is the circle through its farthest corner, a tenth wider. The Android and iOS unit tests both run every case.",
+  "about": "Directions and boxes on the sphere of an equirectangular frame, worked out by hand. Degrees; fractions of the frame from its top left. A view is pointed at its yaw and pitch, upright, `fieldOfView` across its shorter side, and a box in it is given by its centre and size in pixel centres (the view's middle is at ((width - 1) / 2, (height - 1) / 2)). A box's `fieldOfView` is the circle through its farthest corner, with no margin. The Android and iOS unit tests both run every case.",
   "directions": [
     { "name": "ahead", "yaw": 0, "pitch": 0, "direction": [0, 0, 1] },
     { "name": "to the right", "yaw": 90, "pitch": 0, "direction": [1, 0, 0] },
@@ -25,18 +25,18 @@
     { "name": "a box in the middle of a view pointed behind, across the edges",
       "view": { "yaw": 180, "pitch": 0, "width": 360, "height": 360, "fieldOfView": 90 },
       "box": { "centreX": 179.5, "centreY": 179.5, "width": 60, "height": 60 },
-      "frameBox": { "x": 0.973716, "y": 0.447432, "width": 0.052568, "height": 0.105137 }, "fieldOfView": 29.178 },
+      "frameBox": { "x": 0.973716, "y": 0.447432, "width": 0.052568, "height": 0.105137 }, "fieldOfView": 26.525 },
     { "name": "a box in the middle of a view pointed ahead",
       "view": { "yaw": 0, "pitch": 0, "width": 360, "height": 360, "fieldOfView": 90 },
       "box": { "centreX": 179.5, "centreY": 179.5, "width": 60, "height": 60 },
-      "frameBox": { "x": 0.473716, "y": 0.447432, "width": 0.052568, "height": 0.105137 }, "fieldOfView": 29.178 },
+      "frameBox": { "x": 0.473716, "y": 0.447432, "width": 0.052568, "height": 0.105137 }, "fieldOfView": 26.525 },
     { "name": "a box in the middle of a view pointed straight overhead",
       "view": { "yaw": 0, "pitch": 90, "width": 360, "height": 360, "fieldOfView": 90 },
       "box": { "centreX": 179.5, "centreY": 179.5, "width": 60, "height": 60 },
-      "frameBox": { "x": 0, "y": 0, "width": 1, "height": 0.073682 }, "fieldOfView": 29.178 },
+      "frameBox": { "x": 0, "y": 0, "width": 1, "height": 0.073682 }, "fieldOfView": 26.525 },
     { "name": "a box in the middle of a view pointed straight underfoot",
       "view": { "yaw": 0, "pitch": -90, "width": 360, "height": 360, "fieldOfView": 90 },
       "box": { "centreX": 179.5, "centreY": 179.5, "width": 60, "height": 60 },
-      "frameBox": { "x": 0, "y": 0.926318, "width": 1, "height": 0.073682 }, "fieldOfView": 29.178 }
+      "frameBox": { "x": 0, "y": 0.926318, "width": 1, "height": 0.073682 }, "fieldOfView": 26.525 }
   ]
 }

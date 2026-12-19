@@ -460,10 +460,11 @@ export interface TrackRow {
   pitch?: number;
 
   /**
-   * Equirectangular tracks only, absent on a `lost` row. The angle across a circle round `yaw`
-   * and `pitch` that holds the subject, in degrees: for a box, the circle through the box's
-   * farthest corner and a tenth wider; for points, the smallest circle that holds the points
-   * still followed. A flat view pointed at `yaw` and `pitch` this wide shows the subject.
+   * Equirectangular tracks only, absent on a `lost` row. The angle across the smallest circle
+   * round `yaw` and `pitch` that holds the subject, in degrees, with no margin: for a box, the
+   * circle through the box's farthest corner; for points, the circle through the farthest point
+   * still followed, 0 for one. A flat view pointed at `yaw` and `pitch` whose shorter side spans
+   * this angle shows the subject.
    *
    * @since 0.3.0
    */

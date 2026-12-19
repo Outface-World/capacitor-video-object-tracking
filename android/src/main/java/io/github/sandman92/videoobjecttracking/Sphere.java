@@ -421,12 +421,9 @@ final class Sphere {
         return 2 * widest;
     }
 
-    /** A box's field of view is this many times its corners' circle, so a centre a degree or two off still holds the subject. */
-    static final double BOX_FOV_SPARE = 1.1;
-
     /** The field of view of the box of {@code view} with centre {@code (cx, cy)}, seen from {@code centre}, degrees. */
     static double boxFieldOfView(double[] centre, View view, double cx, double cy, double w, double h) {
-        return Math.min(360, BOX_FOV_SPARE * fieldOfView(centre, corners(view, cx, cy, w, h)));
+        return fieldOfView(centre, corners(view, cx, cy, w, h));
     }
 
     /** The four corners of the box of {@code view} with centre {@code (cx, cy)} and size {@code w × h}. */

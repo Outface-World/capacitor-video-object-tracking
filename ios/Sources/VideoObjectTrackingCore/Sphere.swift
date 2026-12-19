@@ -17,8 +17,6 @@ enum Sphere {
     static let areaSamples = 24
     /// A box at least this wide, as a fraction of the frame, goes all the way round.
     static let wholeWidth = 1 - 1e-6
-    /// A box's field of view is this many times its corners' circle, so a centre a degree or two off still holds the subject.
-    static let boxFovSpare = 1.1
     /// Turns `middle` takes.
     static let middleTurns = 4
 
@@ -340,7 +338,7 @@ enum Sphere {
 
     /// The field of view of the box of `view` with centre `(cx, cy)`, seen from `centre`, degrees.
     static func boxFieldOfView(_ centre: Direction, _ view: View, _ cx: Double, _ cy: Double, _ w: Double, _ h: Double) -> Double {
-        min(360, boxFovSpare * fieldOfView(centre, corners(view, cx, cy, w, h)))
+        fieldOfView(centre, corners(view, cx, cy, w, h))
     }
 
     /// The four corners of the box of `view` with centre `(cx, cy)` and size `w × h`.
