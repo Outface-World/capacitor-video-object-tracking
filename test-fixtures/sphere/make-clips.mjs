@@ -11,10 +11,10 @@
 // Beside each, <name>.json gives the card's true direction (yaw and pitch, degrees), its true
 // size as an angle and its box as fractions of the frame, in every frame.
 //
-// `npm run fixtures:sphere -- --measure [file]` makes a clip for the README's measurements instead:
-// 30 s of 5760 × 2880 HEVC, the card going round a meridian once every 12 s. It is written to
-// equirectangular-5.7k.mp4 in the system's temporary folder unless a file is named, so no commit
-// and no test app holds it.
+// `npm run fixtures:sphere -- --measure [file] [--size WxH]` makes a clip for the README's
+// measurements instead: 30 s of 5760 × 2880 HEVC, or the size given, the card going round a
+// meridian once every 12 s. It is written to equirectangular-<width>.mp4 in the system's temporary
+// folder unless a file is named, so no commit and no test app holds it.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -66,7 +66,7 @@ function clips() {
   }
 }
 
-function measure(file) {
+function measure(file, outWidth, outHeight) {
   const width = 1440;
   const height = 720;
   const frames = 30 * FPS;
@@ -84,11 +84,18 @@ function measure(file) {
       const centre = [0, Math.sin(a), Math.cos(a)];
       return frame(ground, width, height, card(centre, [0, Math.cos(a), -Math.sin(a)], texture), texture);
     },
-    { codec: 'libx265', crf: 26, outWidth: 5760, outHeight: 2880 },
+    { codec: 'libx265', crf: 26, outWidth, outHeight },
   );
   console.log(`wrote ${file}`);
 }
 
-const asked = process.argv.indexOf('--measure');
-if (asked >= 0) measure(path.resolve(process.argv[asked + 1] ?? path.join(os.tmpdir(), 'equirectangular-5.7k.mp4')));
-else clips();
+const args = process.argv.slice(2);
+const sized = args.indexOf('--size');
+const [outWidth, outHeight] = sized >= 0 ? args.splice(sized, 2)[1].split('x').map(Number) : [5760, 2880];
+if (!(outWidth > 0 && outHeight > 0)) throw new Error('--size is WIDTHxHEIGHT, such as 3840x1920');
+if (args[0] === '--measure') {
+  const named = args[1] ?? path.join(os.tmpdir(), `equirectangular-${outWidth}.mp4`);
+  measure(path.resolve(named), outWidth, outHeight);
+} else {
+  clips();
+}

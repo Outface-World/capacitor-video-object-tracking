@@ -13,5 +13,6 @@ Each `.json` gives the card's true direction (`yaw`, `pitch`), its size as an an
 and its box as fractions of the frame (`box`), in every frame. Frame 45 of each clip has the card
 exactly on the left and right edges, or exactly over or under the pole.
 
-`npm run fixtures:sphere -- --measure [file]` makes 30 s of 5760 × 2880 HEVC for the README's
-measurements, in the system's temporary folder unless a file is named. No commit holds it.
+`npm run fixtures:sphere -- --measure [file] [--size WxH]` makes 30 s of 5760 × 2880 HEVC, or the
+size given, for the README's measurements, in the system's temporary folder unless a file is named.
+No commit holds it.
