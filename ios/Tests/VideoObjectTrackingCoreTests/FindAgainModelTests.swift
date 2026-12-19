@@ -3,12 +3,15 @@ import XCTest
 
 /// Find-again with the YOLOX test model on the cover clips, read from the files in colour: the
 /// chair lost behind the panel and found again in both directions, within the bounds asked; the
-/// armchair beside it never taken for it; and the model unloaded while the track runs. Skipped
-/// when `npm run models:fetch` has not put the test model in `models/ios/`.
+/// armchair beside it never taken for it; the model unloaded while the track runs; `detect()` on
+/// the model while the track looks; and a track cancelled while it looks. Skipped when
+/// `npm run models:fetch` has not put the test model in `models/ios/`.
 final class FindAgainModelTests: XCTestCase {
     private let caches = FileManager.default.temporaryDirectory.appendingPathComponent("find-again-tests-\(UUID().uuidString)")
     private lazy var models = Models(caches: caches)
     private var progress: [(id: String, state: String, findAgain: [String: Any]?)] = []
+    /// The jobs that have streamed a lost row.
+    private var streamedLost: Set<String> = []
     private let lock = NSLock()
     private lazy var jobs = TrackJobs(events: TrackJobs.Events(
         progress: { [unowned self] id, state, _, _, findAgain in
@@ -16,7 +19,12 @@ final class FindAgainModelTests: XCTestCase {
             self.progress.append((id, state, findAgain))
             self.lock.unlock()
         },
-        rows: { _, _, _, _ in }))
+        rows: { [unowned self] id, _, _, rows in
+            guard rows.contains(where: { !$0.anyTracked }) else { return }
+            self.lock.lock()
+            self.streamedLost.insert(id)
+            self.lock.unlock()
+        }))
 
     override func tearDownWithError() throws {
         try? FileManager.default.removeItem(at: caches)
@@ -159,6 +167,73 @@ final class FindAgainModelTests: XCTestCase {
         for row in rows where box(row) != nil {
             XCTAssertFalse(centreInside(row, second), "never on the armchair: \(row)")
         }
+    }
+
+    /// A find-again job for the chair of `cover.mp4` from the first frame, as a detection.
+    private func startOnTheChair(_ video: URL, _ truth: Truth, _ model: Models.Loaded) throws -> String {
+        let start = truth.boxes[0]
+        let request = try TrackRequest([
+            "video": video.path, "startTimeMs": 0, "stream": true, "findAgain": ["modelId": model.id],
+            "subject": ["label": "chair", "box": ["x": start[0], "y": start[1], "width": start[2], "height": start[3]]]
+        ], models: { _ in true }, durationMs: { _ in 8000 })
+        return jobs.add(request, model: model)
+    }
+
+    /// Waits until job `id` has streamed its lost row, and checks it is still running.
+    private func waitForTheGap(_ id: String) throws {
+        let deadline = Date().addingTimeInterval(300)
+        while Date() < deadline {
+            lock.lock()
+            let heard = streamedLost.contains(id)
+            lock.unlock()
+            if heard {
+                XCTAssertEqual(jobs.job(id)["state"] as? String, "running")
+                return
+            }
+            usleep(10_000)
+        }
+        XCTFail("no lost row streamed")
+    }
+
+    private func wait(_ id: String, for state: String) {
+        let deadline = Date().addingTimeInterval(300)
+        while jobs.job(id)["state"] as? String != state && Date() < deadline { usleep(10_000) }
+        XCTAssertEqual(jobs.job(id)["state"] as? String, state)
+    }
+
+    func testADetectOnTheModelWhileTheTrackLooksResolvesAndTheTrackStillFindsAgain() throws {
+        let (video, truth, model) = try setUp("cover")
+        let id = try startOnTheChair(video, truth, model)
+        try waitForTheGap(id)
+        let request = try DetectRequest(["modelId": model.id, "video": video.path, "timeMs": 1000],
+                                        labels: { [models] in models.get($0)?.description.labels }, durationMs: { _ in 8000 })
+        // As the plugin runs it: on the model's queue, between the track's detector runs.
+        let found = try model.queue.sync { try models.detect(model, request) }
+        XCTAssertEqual(jobs.job(id)["state"] as? String, "running")
+        let detections = try XCTUnwrap(found["detections"] as? [[String: Any]])
+        XCTAssertTrue(detections.contains { $0["label"] as? String == "chair" }, "\(detections)")
+        wait(id, for: "done")
+        let rows = try XCTUnwrap((jobs.job(id)["path"] as? [String: Any])?["rows"] as? [[String: Any]])
+        XCTAssertEqual(states(rows), ["lost", "recovered"])
+    }
+
+    func testATrackCancelledWhileItLooksEndsCancelledAndLetsItsUnloadedModelGo() throws {
+        weak var watched: Models.Loaded?
+        let id: String
+        do {
+            let (video, truth, model) = try setUp("cover")
+            watched = model
+            id = try startOnTheChair(video, truth, model)
+            try waitForTheGap(id)
+            XCTAssertNotNil(models.remove(model.id))
+        }
+        XCTAssertNotNil(watched, "the track still holds the model")
+        jobs.cancel(id)
+        wait(id, for: "cancelled")
+        XCTAssertNil(jobs.job(id)["path"], "a cancelled job has no path")
+        let deadline = Date().addingTimeInterval(30)
+        while watched != nil && Date() < deadline { usleep(10_000) }
+        XCTAssertNil(watched, "the model goes once the cancelled track lets it go")
     }
 
     /// The README's measurements: how long the cover clip takes with find-again on and off, printed.

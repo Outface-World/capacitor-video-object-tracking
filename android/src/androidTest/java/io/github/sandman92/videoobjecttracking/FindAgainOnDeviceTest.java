@@ -337,6 +337,82 @@ public class FindAgainOnDeviceTest {
         }
     }
 
+    /** Waits until job {@code id} has streamed its lost row, and checks it is still running. */
+    private void waitForTheGap(String id) throws Exception {
+        long until = System.currentTimeMillis() + 300_000;
+        while (System.currentTimeMillis() < until) {
+            for (String batch : new ArrayList<>(streamed)) {
+                if (batch.startsWith(id) && batch.contains("\"state\":\"lost\"")) {
+                    assertEquals("running", jobs.job(id).getString("state"));
+                    return;
+                }
+            }
+            Thread.sleep(20);
+        }
+        throw new AssertionError("no lost row streamed: " + sentOf(id));
+    }
+
+    @Test
+    public void aDetectOnTheModelWhileTheTrackLooksResolvesAndTheTrackStillFindsAgain() throws Exception {
+        Models.Loaded model = testModel();
+        Truth truth = new Truth(asset("cover.json"));
+        File video = copy("cover.mp4", "cover.mp4");
+        String id = add(boxRequest(video, 0, truth.boxes.get(0), "chair", model.id));
+        waitForTheGap(id);
+        DetectRequest request = DetectRequest.parse(
+            new JSONObject().put("modelId", model.id).put("video", video.getPath()).put("timeMs", 1000),
+            Models::labels,
+            (path) -> 8000.0
+        );
+        // As the plugin runs it: on the model's thread, between the track's detector runs.
+        JSONObject found = model.thread.submit(() -> Models.detect(context(), model, request)).get(30, TimeUnit.SECONDS);
+        assertEquals("running", jobs.job(id).getString("state"));
+        assertTrue(found.toString(), found.getJSONArray("detections").toString().contains("\"label\":\"chair\""));
+        waitFor(id, "done");
+        assertEquals(Arrays.asList("lost", "recovered"), notTracked(jobs.job(id).getJSONObject("path").getJSONArray("rows")));
+    }
+
+    @Test
+    public void aTrackCancelledWhileItLooksEndsCancelledAndClosesItsUnloadedModel() throws Exception {
+        Models.Loaded model = testModel();
+        Truth truth = new Truth(asset("cover.json"));
+        File video = copy("cover.mp4", "cover.mp4");
+        String id = add(boxRequest(video, 0, truth.boxes.get(0), "chair", model.id));
+        waitForTheGap(id);
+        CountDownLatch unloaded = new CountDownLatch(1);
+        assertNotNull(Models.unload(model.id, unloaded::countDown));
+        assertTrue(unloaded.await(30, TimeUnit.SECONDS));
+        assertFalse("the track still holds the model", model.thread.isShutdown());
+        jobs.cancel(id);
+        waitFor(id, "cancelled");
+        assertFalse("a cancelled job has no path", jobs.job(id).has("path"));
+        long until = System.currentTimeMillis() + 30_000;
+        while (!model.thread.isTerminated() && System.currentTimeMillis() < until) Thread.sleep(20);
+        assertTrue("the model's thread ends once the cancelled track gives the model up", model.thread.isTerminated());
+        assertNull(Models.heldBy(id));
+    }
+
+    @Test
+    public void aRequestThatFailsToQueueGivesItsModelBack() throws Exception {
+        Models.Loaded model = testModel();
+        Truth truth = new Truth(asset("cover.json"));
+        File video = copy("cover.mp4", "cover.mp4");
+        char[] title = new char[20_000];
+        Arrays.fill(title, 'a');
+        // WorkManager refuses input data over 10 KB.
+        JSONObject options = boxRequest(video, 0, truth.boxes.get(0), "chair", model.id).put("notificationTitle", new String(title));
+        try {
+            add(options);
+            throw new AssertionError("queued");
+        } catch (IllegalStateException tooLarge) {
+            // Expected.
+        }
+        Models.unload(model.id, () -> {});
+        long until = System.currentTimeMillis() + 30_000;
+        while (!model.thread.isTerminated() && System.currentTimeMillis() < until) Thread.sleep(20);
+        assertTrue("no hold is left on the model", model.thread.isTerminated());
+    }
+
     /**
      * A find-again job queued behind a long track, its hold given up as when the process that
      * held the model has ended, and the model unloaded: when it runs it loads the model again
