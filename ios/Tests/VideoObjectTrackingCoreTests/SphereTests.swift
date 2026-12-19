@@ -152,6 +152,22 @@ final class SphereTests: XCTestCase {
         XCTAssertEqual(top, [0, 0, 1, top[3]])
     }
 
+    func testASubjectNamedDifferentlyByTwoViewsIsFoundOnceByItsSurerName() {
+        // Views above the horizon name the card a bench, more surely; at 45° above, the view at the
+        // horizon and the view at 60° above both see all of it.
+        for yaw in [0.0, 30, 180] {
+            let corners = Self.card(yaw, 45)
+            let model: (Sphere.View) -> [Detection] = { view in
+                let above = view.forward.y > 0.1
+                return Self.seeing([(corners, above ? "bench" : "chair", above ? 0.8 : 0.6)])(view)
+            }
+            let found = SphereDetect.detect(SphereDetect.views(width: 416, height: 416), maxResults: 100, model)
+            XCTAssertEqual(found.count, 1, "yaw \(yaw)")
+            XCTAssertEqual(found.first?.label, "bench")
+            XCTAssertEqual(found.first?.confidence ?? 0, 0.8, accuracy: 1e-6)
+        }
+    }
+
     func testSubjectsApartAreEachFoundTheMostConfidentFirstAndCapped() {
         let found = Self.detect(100, [(Self.card(10, 0), "chair", 0.6), (Self.card(-100, 30), "dog", 0.8), (Self.card(170, -50), "chair", 0.7)])
         XCTAssertEqual(found.map(\.label), ["dog", "chair", "chair"])
@@ -166,7 +182,7 @@ final class SphereTests: XCTestCase {
 
     func testABoxWhoseLeftEdgeRoundsToTheRightEdgeStartsAtTheLeft() throws {
         let c = Sphere.direction(yaw: 0, pitch: 0)
-        let json = SphereDetect.Found(label: "chair", confidence: 0.5, whole: true, offAxis: 0, centre: c, outline: [c],
+        let json = SphereDetect.Found(label: "chair", confidence: 0.5, view: 0, whole: true, offAxis: 0, centre: c, outline: [c],
                                       box: [0.999999, 0.4, 0.1, 0.2], fieldOfView: 30).json
         let box = try XCTUnwrap(json["box"] as? [String: Double])
         XCTAssertEqual(box["x"], 0)
@@ -187,28 +203,111 @@ final class SphereTests: XCTestCase {
         Sphere.direction(yaw: try double(frame, "yaw"), pitch: try double(frame, "pitch"))
     }
 
-    private func follows(_ name: String, from start: Int) throws {
-        let (url, frames) = try Self.clip(name)
-        let seed = frames[start]
-        let request = try TrackRequest(["video": url.path, "startTimeMs": try Self.double(seed, "timeMs"),
-                                        "projection": "equirectangular", "box": try XCTUnwrap(seed["box"])],
-                                       durationMs: { VideoFrames.durationMs(TrackRequest.fileURL($0)) },
+    /// A row's field of view is at most this many times the card's size.
+    static let fovBound = 2.0
+    /// How far the circle round the card may reach outside a row's field of view, degrees: the field
+    /// of view has no margin, and the tracker carries the start box at its size as the card turns in the view.
+    static let holdSlack = 1.0
+
+    private static func rows(_ url: URL, _ subject: [String: Any], startMs: Double, endUs: Int64 = .max) throws -> [TrackRow] {
+        var options = subject
+        options["video"] = url.path
+        options["startTimeMs"] = startMs
+        options["projection"] = "equirectangular"
+        let request = try TrackRequest(options, durationMs: { VideoFrames.durationMs(TrackRequest.fileURL($0)) },
                                        shownSize: { VideoFrames.shownSize(TrackRequest.fileURL($0)) })
         XCTAssertTrue(request.sphere)
-        let rows = try TrackRun(open: { try VideoFrames(url: url, shortSide: VideoFrames.sphereShortSide) }, subject: request.subject,
-                                seedUs: request.startTimeUs, startUs: 0, endUs: .max, sphere: true).run(TrackRun.Listener()).rows
+        return try TrackRun(open: { try VideoFrames(url: url, shortSide: VideoFrames.sphereShortSide) }, subject: request.subject,
+                            seedUs: request.startTimeUs, startUs: 0, endUs: endUs, sphere: true).run(TrackRun.Listener()).rows
+    }
+
+    /// Tracks `name` from `subject` on frame `start`, and checks every row's direction against the
+    /// card's; for a box, also that its field of view holds the card and is at most twice its size.
+    private func follows(_ name: String, from start: Int, _ subject: [String: Any], _ what: String) throws {
+        let (url, frames) = try Self.clip(name)
+        let rows = try Self.rows(url, subject, startMs: try Self.double(frames[start], "timeMs"))
         XCTAssertEqual(rows.count, frames.count, "\(name): one row a frame")
         var worst = 0.0
+        var widest = 0.0
         for row in rows {
-            let at = "\(name) from frame \(start) at \(row.timeUs) us"
+            let at = "\(name) \(what) from frame \(start) at \(row.timeUs) us"
             XCTAssertTrue(row.anyTracked, "lost: \(at)")
             let sphere = try XCTUnwrap(row.sphere, at)
-            let truth = try Self.direction(frames[Int((Double(row.timeUs) * 30 / 1e6).rounded())])
-            let off = Sphere.angle(truth, Sphere.direction(yaw: sphere[0], pitch: sphere[1]))
+            let frame = frames[Int((Double(row.timeUs) * 30 / 1e6).rounded())]
+            let off = Sphere.angle(try Self.direction(frame), Sphere.direction(yaw: sphere[0], pitch: sphere[1]))
             worst = max(worst, off)
             XCTAssertLessThanOrEqual(off, Self.directionBound, at)
+            guard subject["box"] != nil else { continue }
+            // The card's corners lie on the circle of its size round its true direction.
+            let size = try Self.double(frame, "sizeDeg")
+            XCTAssertLessThanOrEqual(off + size / 2, sphere[2] / 2 + Self.holdSlack, "the card outside the field of view: \(at)")
+            XCTAssertLessThanOrEqual(sphere[2], Self.fovBound * size, "field of view \(sphere[2])°: \(at)")
+            widest = max(widest, sphere[2] / size)
         }
-        print("SphereTests \(name) box from frame \(start): worst \(worst)°")
+        print("SphereTests \(name) \(what) from frame \(start): worst \(worst)°, widest \(widest) × the card")
+    }
+
+    private func follows(_ name: String, from start: Int) throws {
+        let (_, frames) = try Self.clip(name)
+        try follows(name, from: start, ["box": try XCTUnwrap(frames[start]["box"])], "box")
+    }
+
+    /// `count` points on the card on frame `start`: its centre, and for three, 6° above and below it along the card.
+    private func followsPoints(_ name: String, from start: Int, count: Int) throws {
+        let (_, frames) = try Self.clip(name)
+        let yaw = try Self.double(frames[start], "yaw"), pitch = try Self.double(frames[start], "pitch")
+        let points = (count == 1 ? [0.0] : [0, 6, -6]).map { off -> [String: Double] in
+            let d = Sphere.direction(yaw: yaw, pitch: pitch + off)
+            let x = (Sphere.yaw(d) + 180) / 360
+            return ["x": min(x - x.rounded(.down), 0.99999), "y": (90 - Sphere.pitch(d)) / 180]
+        }
+        try follows(name, from: start, ["points": points], "\(count) points")
+    }
+
+    func testPointsAreFollowedAcrossTheEdgesAndOverThePoles() throws {
+        for name in ["edge", "above", "below", "overhead", "underfoot"] { try followsPoints(name, from: 0, count: 1) }
+        try followsPoints("edge", from: 0, count: 3)
+        try followsPoints("overhead", from: 0, count: 3)
+        // On the edges, and over the pole.
+        try followsPoints("edge", from: 45, count: 1)
+        try followsPoints("overhead", from: 45, count: 3)
+    }
+
+    func testAPointOnTheExampleClipHasSomethingToFollowAndIsFollowed() throws {
+        let url = try ModelRunTests.root().appendingPathComponent("example-app/src/assets/sphere.mp4")
+        // On the card, and on the background above it, which the card reaches at about 1 s.
+        for (x, y) in [(0.5, 0.5), (0.5, 0.25), (0.505, 0.26), (0.45, 0.25)] {
+            let rows = try Self.rows(url, ["points": [["x": x, "y": y]]], startMs: 0, endUs: 500_000)
+            XCTAssertEqual(rows.count, 16, "\(x), \(y)")
+            XCTAssertTrue(rows.allSatisfy(\.anyTracked), "\(x), \(y)")
+        }
+    }
+
+    func testAViewIsNeverNarrowerThanTheFrameIsFine() {
+        // A 720-row frame has 4 rows a degree: the view's middle has no more.
+        let fov = SphereFollower.viewDeg(0, frameHeight: 720)
+        let focal = Double(SphereFollower.viewSize) / 2 / tan(fov / 2 * Sphere.rad)
+        XCTAssertEqual(focal * Sphere.rad, 4, accuracy: 1e-9)
+        XCTAssertEqual(SphereFollower.viewDeg(80, frameHeight: 720), 120)
+        XCTAssertEqual(SphereFollower.viewDeg(50, frameHeight: 720), 100)
+    }
+
+    func testABoxTurnedWithTheViewTakesTheBoxRoundItAndReturnsToItsDrawnSize() {
+        let box = SubjectBox(cx: 100, cy: 100, w: 20, h: 40)
+        box.turn(Double.pi / 2)
+        XCTAssertEqual(box.w, 40, accuracy: 1e-4)
+        XCTAssertEqual(box.h, 20, accuracy: 1e-4)
+        box.turn(Double.pi / 6)
+        XCTAssertEqual(box.w, Float(20 * cos(Double.pi / 6) + 40 * 0.5), accuracy: 1e-4)
+        box.turn(0)
+        XCTAssertEqual(box.w, 20, accuracy: 1e-4)
+        XCTAssertEqual(box.h, 40, accuracy: 1e-4)
+    }
+
+    func testAnUprightViewIsNotTurnedAtItsMiddle() throws {
+        let view = Sphere.View.look(yaw: 40, pitch: 30, width: 480, height: 480, fov: 90)
+        XCTAssertEqual(try XCTUnwrap(SphereFollower.uprightRoll(view, view.centreX, view.centreY)), 0, accuracy: 1e-6)
+        XCTAssertNil(SphereFollower.uprightRoll(Sphere.View.look(yaw: 0, pitch: 90, width: 480, height: 480, fov: 90), 239.5, 239.5))
     }
 
     func testABoxIsFollowedAcrossTheEdgesAndOverThePoles() throws {
