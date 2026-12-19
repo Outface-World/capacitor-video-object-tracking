@@ -339,7 +339,9 @@ the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centr
 
 `test-vectors/sphere.json` holds directions, frame positions, boxes as regions and views, which both
 platforms check. `SphereTrackTest`, `SphereTest` and `SphereDetectTest` (JUnit, generated frames and
-a stand-in model) and `SphereTests` (XCTest) hold the rest.
+a stand-in model), and `SphereTests` and `SphereDetectTests` (XCTest, the clips, a generated path
+near the point overhead in `SphereScene.swift`, and the same stand-in model) hold the rest. The merge's
+cases are named by case in both, M1 to M17.
 
 ## Requests
 
