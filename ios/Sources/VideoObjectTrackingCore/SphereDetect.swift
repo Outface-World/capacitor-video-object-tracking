@@ -13,10 +13,9 @@ enum SphereDetect {
                                             (0, 60), (90, 60), (180, 60), (-90, 60), (0, -60), (90, -60), (180, -60), (-90, -60)]
     /// A box nearer a view's edge than this, input pixels, is cut by it: another view may hold all of it.
     static let edgePx = 2.0
-    /// Two boxes overlapping more than `YoloxDecoder.sameLabelIoU`, or where this much of the
-    /// smaller lies in the larger, are one subject: of one label, or seen in different views, where
-    /// the model may name one subject differently. Two boxes of different labels in one view are
-    /// one only past `YoloxDecoder.anyLabelIoU`, as on flat video.
+    /// Two boxes overlapping more than `YoloxDecoder.sameLabelIoU`, or where this much of the smaller
+    /// lies in the larger, are one subject if of one label or seen in different views. Two boxes of
+    /// different labels in one view are one only past `YoloxDecoder.anyLabelIoU`, as on flat video.
     static let sameLabelInside = 0.7
     /// Or this much, where a view's edge cuts one of them: the box round a cut piece near a view's
     /// edge, where the view stretches most, holds background the subject's box does not.
