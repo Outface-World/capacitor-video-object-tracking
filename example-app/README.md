@@ -72,9 +72,11 @@ a box round the card, and again with three points on it.
 
 ## What it uses
 
-- `@capawesome/capacitor-file-picker` to pick a video. It returns a content URI on Android and a
-  file path on iOS, and `track()` takes either.
-- `@capacitor/filesystem` to copy the clips, and a model picked on Android, to files.
+- `@capawesome/capacitor-file-picker` to pick a video, and a model file or a zip of one. It
+  returns a content URI on Android and a file path on iOS, and `track()` takes either.
+- `@capacitor/filesystem` to copy the clips, a model picked on Android and the files of a picked
+  zip, to files.
+- `fflate` to unpack a picked zip.
 
 ## The object clip
 
