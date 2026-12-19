@@ -99,6 +99,9 @@ gradle-app.setting
 .claude/
 __pycache__/
 
+# The 5.7K clip `npm run fixtures:sphere -- --measure` makes
+/test-fixtures/sphere/measure.mp4
+
 # Models: converted or downloaded by `npm run models:fetch`, never committed or packed
 /models/
 /tools/.venv/
