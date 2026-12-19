@@ -92,8 +92,8 @@ final class TrackJobsTests: XCTestCase {
         jobs.job(id)["state"] as? String ?? ""
     }
 
-    private func wait(_ id: String, toBe state: String, file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(20)
+    private func wait(_ id: String, toBe state: String, within seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(seconds)
         while self.state(id) != state && Date() < deadline { usleep(2_000) }
         XCTAssertEqual(self.state(id), state, file: file, line: line)
     }
@@ -376,7 +376,8 @@ final class TrackJobsTests: XCTestCase {
         held?.release()
         settle(id, until: ["queued", "running", "queued"])
         jobs.setBackground(false)
-        wait(id, toBe: "done")
+        // A hosted CI runner has no GPU and reads the 360° frames several times slower than a Mac.
+        wait(id, toBe: "done", within: 300)
         XCTAssertEqual(openedAsSphere, [true, true], "both runs read the video as equirectangular")
         let rows = try XCTUnwrap((jobs.job(id)["path"] as? [String: Any])?["rows"] as? [[String: Any]])
         XCTAssertEqual(rows.count, 91)
