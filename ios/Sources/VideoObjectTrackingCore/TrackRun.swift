@@ -207,7 +207,8 @@ final class TrackRun {
         mutating func add(_ row: TrackRow, to path: inout TrackPath, _ listener: Listener) {
             path.add(forward: forward, row)
             rows.append(row)
-            if rows.count >= TrackRun.batch { flush(listener) }
+            // A lost row goes out at once: with find-again no row follows it until the subject is found.
+            if rows.count >= TrackRun.batch || !row.anyTracked { flush(listener) }
         }
 
         mutating func flush(_ listener: Listener) {

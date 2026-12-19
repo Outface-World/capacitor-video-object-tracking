@@ -29,7 +29,18 @@ public class FindAgainTest {
 
         final List<String> labels = new ArrayList<>();
         final List<String> off = new ArrayList<>();
+        final List<TrackRow> streamed = new ArrayList<>();
         volatile boolean stop = false;
+
+        @Override
+        public void rows(boolean forward, List<TrackRow> batch) {
+            streamed.addAll(batch);
+        }
+
+        boolean heardLost() {
+            for (TrackRow row : streamed) if (!row.anyTracked()) return true;
+            return false;
+        }
 
         @Override
         public boolean stopped() {
@@ -103,7 +114,7 @@ public class FindAgainTest {
         return nearest;
     }
 
-    /** Criterion 3's bounds, held on the generated scene: lost within 0.5 s of being hidden, found within 1 s of being back, on the subject then and 1 s later. */
+    /** Lost within 0.5 s of being hidden, found within 1 s of being back, on the subject then and 1 s later. */
     private static void holdsTheBounds(CoverScene scene, List<TrackRow> rows, boolean forward) {
         TrackRow lost = only(rows, "lost");
         TrackRow recovered = only(rows, "recovered");
@@ -148,6 +159,28 @@ public class FindAgainTest {
         assertTrue("rows after it keep the detection's size", rows.get(rows.size() - 1).values[2] == recovered.values[2]);
         // About every 0.2 s of video, and once on the start frame for its look.
         assertTrue("the detector ran " + runs.get() + " times", runs.get() >= 18 && runs.get() <= 24);
+    }
+
+    @Test
+    public void theLostRowIsStreamedBeforeTheSubjectIsLookedFor() throws Exception {
+        CoverScene scene = CoverScene.one(130, false);
+        Heard heard = new Heard();
+        // Each detector run's time, and whether the listener had a lost row by then.
+        List<long[]> runs = new ArrayList<>();
+        FindAgain.Detector detector = (frame, label) -> {
+            runs.add(new long[] { frame.timeUs, heard.heardLost() ? 1 : 0 });
+            return scene.detections(CoverScene.frameAt(frame.timeUs), label);
+        };
+        TrackPath path = run(scene, 0, scene.box(0), detector, CoverScene.LABEL, Long.MAX_VALUE).run(scene, heard);
+        TrackRow lost = only(path.rows(), "lost");
+        TrackRow recovered = only(path.rows(), "recovered");
+        int looked = 0;
+        for (long[] at : runs) {
+            if (at[0] <= lost.timeUs || at[0] > recovered.timeUs) continue;
+            looked++;
+            assertEquals("the lost row was heard before the run at " + at[0] + " µs", 1, at[1]);
+        }
+        assertTrue("the detector ran in the gap", looked > 1);
     }
 
     @Test

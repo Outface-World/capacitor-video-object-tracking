@@ -11,12 +11,16 @@ final class FindAgainTests: XCTestCase {
     private final class Heard {
         var labels: [String] = []
         var off: [String] = []
+        var streamed: [TrackRow] = []
         var stop = false
+
+        var heardLost: Bool { streamed.contains { !$0.anyTracked } }
 
         var listener: TrackRun.Listener {
             var listener = TrackRun.Listener()
             listener.stopped = { [unowned self] in self.stop }
             listener.label = { [unowned self] in self.labels.append($0) }
+            listener.rows = { [unowned self] _, batch in self.streamed += batch }
             listener.findAgainOff = { [unowned self] reason, message in
                 XCTAssertFalse(message.isEmpty)
                 self.off.append(reason)
@@ -117,6 +121,25 @@ final class FindAgainTests: XCTestCase {
         XCTAssertEqual(rows.last?.values[2], recovered.values[2], "rows after it keep the detection's size")
         // About every 0.2 s of video, and once on the start frame for its look.
         XCTAssertTrue((18...24).contains(counter.runs), "the detector ran \(counter.runs) times")
+    }
+
+    func testTheLostRowIsStreamedBeforeTheSubjectIsLookedFor() throws {
+        let scene = CoverScene.one(130, withSecond: false)
+        let heard = Heard()
+        // Each detector run's time, and whether the listener had a lost row by then.
+        var runs: [(timeUs: Int64, heardLost: Bool)] = []
+        let detector: FindAgain.Detector = { frame, label in
+            runs.append((frame.timeUs, heard.heardLost))
+            return scene.detections(CoverScene.frameAt(frame.timeUs), label)
+        }
+        let rows = try run(scene, 0, scene.box(0), detector, CoverScene.label, heard: heard).rows
+        let lost = try only(rows, "lost")
+        let recovered = try only(rows, "recovered")
+        let inGap = runs.filter { $0.timeUs > lost.timeUs && $0.timeUs <= recovered.timeUs }
+        XCTAssertGreaterThan(inGap.count, 1, "the detector ran in the gap")
+        for run in inGap {
+            XCTAssertTrue(run.heardLost, "the lost row was heard before the run at \(run.timeUs) µs")
+        }
     }
 
     func testItWorksTheSameBackwards() throws {

@@ -250,7 +250,8 @@ final class TrackRun {
         void add(TrackRow row) {
             path.add(isForward, row);
             batch.add(row);
-            if (batch.size() >= BATCH) flush();
+            // A lost row goes out at once: with find-again no row follows it until the subject is found.
+            if (batch.size() >= BATCH || !row.anyTracked()) flush();
         }
 
         void flush() {
