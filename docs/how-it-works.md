@@ -112,11 +112,14 @@ checks while the subject is followed and its search once the subject is lost. `F
 track's detector, label, threshold, limit and the subject's likeness template, and turns
 find-again off for the rest of the job. Both platforms use the same constants.
 
-- **The label.** A detection brings its label. A drawn box takes the label of the start frame's
-  detection that overlaps it most at `LABEL_IOU` (0.3) or more, among detections of
-  `MIN_CONFIDENCE` (0.25), `detect()`'s default. With none, find-again is off
-  (`no-detection-under-box`) and the box is tracked as without it: refusing a box the tracker can
-  follow would be worse than following it without find-again.
+- **The label.** A drawn box takes the label of the start frame's detection that overlaps it
+  most at `LABEL_IOU` (0.3) or more, among detections of `MIN_CONFIDENCE` (0.25), `detect()`'s
+  default. A detection brings its label, and the model is run on the start frame for that label
+  alone: the box needs a detection of it under it in the same way. That catches a detection from
+  a model without the label, whose checks would otherwise all miss and lose the subject about
+  0.4 s in. With none, find-again is off (`no-detection-under-box`) and the box is tracked as
+  without it: refusing a box the tracker can follow would be worse than following it without
+  find-again.
 - **The checks.** The detector runs while the subject is followed, on the first sampled frame at
   least `CHECK_US` (200 ms, less `CHECK_SLACK_US` for frame times that do not fall on it) after
   its last run, counted either way from the start frame. A detection is on the box when the
@@ -126,7 +129,9 @@ find-again off for the rest of the job. Both platforms use the same constants.
   as before. The tracker alone can follow a box onto a cover that slides over the subject, since
   the cover's edge moves with it; the checks are what notice that.
 - **The search.** After a `lost` row the side reads on, running the detector every `CHECK_US`
-  of video, and makes no rows. Each detection of the label is scored against the template; the
+  of video, and makes no rows. The `lost` row is handed to the listener at once rather than with
+  its batch of ten, since no row may follow it for the whole gap. No flow pyramid is built for a
+  frame in the gap until a detection there is taken. Each detection of the label is scored against the template; the
   best at or above the threshold starts a new tracker on the detection's box, with a row of state
   `recovered` whose confidence is the likeness. A box with nothing to follow on that frame is not
   taken. The side ends when the frame's distance in time from the `lost` row passes the limit, or
@@ -262,7 +267,8 @@ detector runs go through the same thread, so `detect()` and a track take turns.
 `unloadModel()` takes the model out of the list at once, so no later call finds its id. A track
 that finds again holds the model (`Models.hold` and `release` on Android; on iOS the job keeps the
 detector, which keeps the model), and the model is closed when it is unloaded and the last hold
-goes.
+goes. With no hold, Android closes the model before `unloadModel()` resolves. `TrackJobs.add`
+takes the hold only once the work request is built, and gives it back if the job is not queued.
 
 - **Loading.** `LoadRequest` checks the options and `ModelDescription.resolve` merges the file's
   metadata with the `description` option, naming every field still missing. Android reads the

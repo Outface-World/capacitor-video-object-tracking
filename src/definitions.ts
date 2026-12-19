@@ -433,7 +433,8 @@ export interface FindAgainState {
 
 /**
  * - `no-detection-under-box`: the detector found nothing on the start frame that overlaps the
- *   drawn box enough to take its label.
+ *   drawn box enough to take its label, or, for a detection, nothing of the detection's label
+ *   under its box, as for a detection from a model without that label.
  * - `model-unavailable`: Android, a job run after the app's process ended: the model's file is
  *   gone or no longer loads.
  * - `detector-failed`: a run of the detector failed. The path so far stands.
