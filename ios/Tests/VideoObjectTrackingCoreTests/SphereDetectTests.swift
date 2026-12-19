@@ -2,8 +2,8 @@ import XCTest
 @testable import VideoObjectTrackingCore
 
 /// Detections merged across the views that cover the sphere, with a model that sees cards where
-/// they fall in each view, cut by its edges. Each `testRowM` test is one case of the merge, M1 to
-/// M17 as in `SphereDetectTest.java`; `ModelRunTests` runs the test model on the clips.
+/// they fall in each view, cut by its edges. Each `testRowM` test is one case of the merge, named by
+/// what it holds as in `SphereDetectTest.java`; `ModelRunTests` runs the test model on the clips.
 final class SphereDetectTests: XCTestCase {
     /// A card 20° square, its centre at `yaw`, `pitch`, upright.
     private static func card(_ yaw: Double, _ pitch: Double) -> [Direction] {
@@ -242,6 +242,46 @@ final class SphereDetectTests: XCTestCase {
         // A rider on a horse: their boxes overlap past the same-label threshold, short of the any-label one.
         XCTAssertEqual(Self.labels([Card(30, 0, 10, 8, "horse", 0.8), Card(30, 3, 8, 9, "person", 0.7)]), ["horse", "person"])
         XCTAssertEqual(Self.labels([Card(180, 45, 10, 8, "horse", 0.8), Card(180, 48, 8, 9, "person", 0.7)]), ["horse", "person"])
+    }
+
+    func testRowM18TwoSubjectsOfTwoLabelsOverlappingByHalfThatNoViewReturnsAsTwoAreFoundOnce() {
+        // The rider and the horse of the row before, each seen by a different view.
+        XCTAssertEqual(Self.labels([Card(30, 0, 10, 8, "horse", 0.8).seenOnly(by: 1), Card(30, 3, 8, 9, "person", 0.7).seenOnly(by: 0)]), ["horse"])
+    }
+
+    func testRowM19TwoSubjectsOfOneLabelOverlappingByHalfEachSeenByADifferentViewAreFoundOnce() {
+        let found = Self.found([Card(30, 0, 10, 8, "person", 0.8).seenOnly(by: 1), Card(30, 3, 8, 9, "person", 0.7).seenOnly(by: 0)])
+        XCTAssertEqual(found.map(\.label), ["person"])
+        XCTAssertEqual(found.first?.confidence ?? 0, 0.8, accuracy: 1e-6)
+    }
+
+    /// One detection, `label`, whose direction is within the bound of `yaw`, `pitch`.
+    private func joined(_ found: [SphereDetect.Found], _ label: String, _ yaw: Double, _ pitch: Double, line: UInt = #line) {
+        XCTAssertEqual(found.map(\.label), [label], line: line)
+        guard let first = found.first else { return }
+        XCTAssertLessThanOrEqual(Sphere.angle(first.centre, Sphere.direction(yaw: yaw, pitch: pitch)), SphereTests.directionBound, line: line)
+    }
+
+    func testRowM22ASubjectOfAnotherLabelInsideALargerOneAndOverATenthOfItsSizeSeenByAnotherViewIsJoinedToIt() {
+        // A backpack 8° square on a person 16° by 30°, 13 % of its size: the surer label, on the box taken first.
+        let backpack = Card(30, 4, 4, 4, "backpack", 0.8).seenOnly(by: 0)
+        joined(Self.found([Card(30, 0, 8, 15, "person", 0.7).seenOnly(by: 1), backpack]), "backpack", 30, 0)
+        joined(Self.found([Card(30, 0, 8, 15, "person", 0.9).seenOnly(by: 1), backpack]), "person", 30, 0)
+        // Nearer the middle of its view than the person is to its own, the backpack's box is taken first.
+        joined(Self.found([Card(20, 0, 8, 15, "person", 0.9).seenOnly(by: 1), Card(20, 4, 4, 4, "backpack", 0.8).seenOnly(by: 0)]), "person", 20, 4)
+        // A backpack 7° square, about a tenth of the person, stays apart.
+        XCTAssertEqual(Self.labels([Card(30, 0, 8, 15, "person", 0.7).seenOnly(by: 1), Card(30, 4, 3.5, 3.5, "backpack", 0.8).seenOnly(by: 0)]),
+                       ["backpack", "person"])
+    }
+
+    func testRowM23ASubjectOfOneLabelInsideAnotherSeenByAnotherViewIsJoinedToIt() {
+        let adult = Card(30, 0, 8, 15, "person", 0.8).seenOnly(by: 1)
+        // A child 8° by 14° before the adult, and a person 2° square inside it.
+        for inner in [Card(30, -6, 4, 7, "person", 0.7).seenOnly(by: 0), Card(30, 4, 1, 1, "person", 0.7).seenOnly(by: 0)] {
+            let found = Self.found([adult, inner])
+            joined(found, "person", 30, 0)
+            XCTAssertEqual(found.first?.confidence ?? 0, 0.8, accuracy: 1e-6)
+        }
     }
 
     func testRowM13TwoSubjectsOfOneLabelOneInFrontOfTheOtherAreFoundApart() {

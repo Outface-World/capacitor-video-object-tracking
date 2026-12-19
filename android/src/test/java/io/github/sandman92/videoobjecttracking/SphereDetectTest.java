@@ -382,6 +382,55 @@ public class SphereDetectTest {
     }
 
     @Test
+    public void rowM18TwoSubjectsOfTwoLabelsOverlappingByHalfThatNoViewReturnsAsTwoAreFoundOnce() throws Exception {
+        // The rider and the horse of the row before, each seen by a different view.
+        Card horse = card(30, 0, 10, 8, "horse", 0.8f).seenOnlyBy(1);
+        Card rider = card(30, 3, 8, 9, "person", 0.7f).seenOnlyBy(0);
+        assertEquals(List.of("horse"), labels(detect(100, horse, rider)));
+    }
+
+    @Test
+    public void rowM19TwoSubjectsOfOneLabelOverlappingByHalfEachSeenByADifferentViewAreFoundOnce() throws Exception {
+        Card one = card(30, 0, 10, 8, "person", 0.8f).seenOnlyBy(1);
+        Card other = card(30, 3, 8, 9, "person", 0.7f).seenOnlyBy(0);
+        List<SphereDetect.Found> found = detect(100, one, other);
+        assertEquals(List.of("person"), labels(found));
+        assertEquals(0.8f, found.get(0).confidence, 1e-6);
+    }
+
+    /** One detection, {@code label}, whose direction is within the bound of {@code yaw}, {@code pitch}. */
+    private static void checkJoined(List<SphereDetect.Found> found, String label, double yaw, double pitch) {
+        assertEquals(List.of(label), labels(found));
+        double off = Sphere.angle(found.get(0).centre, Sphere.direction(yaw, pitch));
+        assertTrue(label + " " + off + "° off", off <= DIRECTION_BOUND);
+    }
+
+    @Test
+    public void rowM22ASubjectOfAnotherLabelInsideALargerOneAndOverATenthOfItsSizeSeenByAnotherViewIsJoinedToIt() throws Exception {
+        // A backpack 8° square on a person 16° by 30°, 13 % of its size: the surer label, on the box taken first.
+        Card backpack = card(30, 4, 4, 4, "backpack", 0.8f).seenOnlyBy(0);
+        checkJoined(detect(100, card(30, 0, 8, 15, "person", 0.7f).seenOnlyBy(1), backpack), "backpack", 30, 0);
+        checkJoined(detect(100, card(30, 0, 8, 15, "person", 0.9f).seenOnlyBy(1), backpack), "person", 30, 0);
+        // Nearer the middle of its view than the person is to its own, the backpack's box is taken first.
+        Card nearer = card(20, 4, 4, 4, "backpack", 0.8f).seenOnlyBy(0);
+        checkJoined(detect(100, card(20, 0, 8, 15, "person", 0.9f).seenOnlyBy(1), nearer), "person", 20, 4);
+        // A backpack 7° square, about a tenth of the person, stays apart.
+        Card smaller = card(30, 4, 3.5, 3.5, "backpack", 0.8f).seenOnlyBy(0);
+        assertEquals(List.of("backpack", "person"), labels(detect(100, card(30, 0, 8, 15, "person", 0.7f).seenOnlyBy(1), smaller)));
+    }
+
+    @Test
+    public void rowM23ASubjectOfOneLabelInsideAnotherSeenByAnotherViewIsJoinedToIt() throws Exception {
+        Card adult = card(30, 0, 8, 15, "person", 0.8f).seenOnlyBy(1);
+        // A child 8° by 14° before the adult, and a person 2° square inside it.
+        for (Card inner : new Card[] { card(30, -6, 4, 7, "person", 0.7f).seenOnlyBy(0), card(30, 4, 1, 1, "person", 0.7f).seenOnlyBy(0) }) {
+            List<SphereDetect.Found> found = detect(100, adult, inner);
+            checkJoined(found, "person", 30, 0);
+            assertEquals(0.8f, found.get(0).confidence, 1e-6);
+        }
+    }
+
+    @Test
     public void rowsM1M2M7M9M12AtEveryFiveDegrees() throws Exception {
         List<String> bad = new ArrayList<>();
         for (double yaw = 0; yaw <= 180; yaw += 5) {
