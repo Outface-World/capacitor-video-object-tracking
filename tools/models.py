@@ -79,7 +79,9 @@ def in_venv():
     if not python.exists() or not stamp.exists() or stamp.read_text().strip() != wanted:
         subprocess.run([sys.executable, "-m", "venv", "--clear", str(VENV)], check=True)
         subprocess.run([str(python), "-m", "pip", "install", "--quiet", "--upgrade", "pip"], check=True)
-        subprocess.run([str(python), "-m", "pip", "install", "--quiet", "-r", str(requirements)], check=True)
+        # The file pins every package, so no resolver runs: onnx2tf's own exact pins (onnx among them)
+        # would otherwise hold back versions that carry security fixes.
+        subprocess.run([str(python), "-m", "pip", "install", "--quiet", "--no-deps", "-r", str(requirements)], check=True)
         stamp.write_text(wanted + "\n")
     os.execv(str(python), [str(python), "-I", str(Path(__file__).resolve()), *sys.argv[1:]])
 
