@@ -453,10 +453,9 @@ final class SphereDetect {
     }
 
     /**
-     * {@code [near, far, across]}: a box whose centre is the angle of tangent {@code tanHalf} from
-     * the view's middle and whose outline lies within {@code reach} of it lies from {@code near} to
-     * {@code far} from the middle along the line through its centre, and within {@code across} of
-     * that line. {@code farCos} is the cosine of the two angles' sum.
+     * {@code [near, far, across]}: a box {@code atan(tanHalf)} from the view's middle, its outline
+     * within {@code reach}, lies from near to far along its centre's line and within across of it.
+     * {@code farCos} is the cosine of the two angles' sum.
      */
     private static double[] region(double tanHalf, Reach reach, double farCos) {
         double near = (tanHalf - reach.tan) / (1 + tanHalf * reach.tan);
