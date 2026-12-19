@@ -89,7 +89,7 @@ export function followView(canvas, video) {
     ['forward', 'right', 'up', 'halfSize'].map((name) => [name, gl.getUniformLocation(program, name)]),
   );
 
-  /** Draws the frame showing now, facing `yaw` and `pitch`, `angle` degrees across. */
+  /** Draws the frame showing now, facing `yaw` and `pitch`, `angle` degrees across its shorter side. */
   return function draw({ yaw, pitch, angle }) {
     const rect = canvas.getBoundingClientRect();
     const width = Math.round(rect.width * devicePixelRatio);
@@ -103,7 +103,8 @@ export function followView(canvas, video) {
     gl.uniform3fv(where.forward, forward);
     gl.uniform3fv(where.right, right);
     gl.uniform3fv(where.up, up);
-    gl.uniform2f(where.halfSize, half, (half * height) / width);
+    const shorter = Math.min(width, height);
+    gl.uniform2f(where.halfSize, (half * width) / shorter, (half * height) / shorter);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
 }
