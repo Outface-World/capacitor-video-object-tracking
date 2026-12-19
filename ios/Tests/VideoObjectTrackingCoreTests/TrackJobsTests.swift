@@ -94,7 +94,8 @@ final class TrackJobsTests: XCTestCase {
 
     private func wait(_ id: String, toBe state: String, within seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(seconds)
-        while self.state(id) != state && Date() < deadline { usleep(2_000) }
+        // A job that has ended stays as it ended, so waiting longer cannot bring the state wanted.
+        while self.state(id) != state && !["done", "failed", "cancelled"].contains(self.state(id)) && Date() < deadline { usleep(2_000) }
         XCTAssertEqual(self.state(id), state, file: file, line: line)
     }
 
