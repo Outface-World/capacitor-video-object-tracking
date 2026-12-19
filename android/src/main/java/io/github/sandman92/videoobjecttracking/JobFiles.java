@@ -15,8 +15,8 @@ import org.json.JSONObject;
 
 /**
  * What the plugin keeps on disk for its jobs, in a folder the system does not clear: a finished
- * job's path, how a job with no path ended, the video access kept for a job, and the label of
- * the detection a job tracks. Plain Java, so
+ * job's path, how a job with no path ended, the video access kept for a job, the label of
+ * the detection a job tracks, and how a job finds its subject again. Plain Java, so
  * it runs under JUnit. {@code docs/how-it-works.md} → "Jobs on Android".
  */
 final class JobFiles {
@@ -77,6 +77,10 @@ final class JobFiles {
 
     private File labelFile(String id) {
         return new File(dir, id + ".label");
+    }
+
+    private File findFile(String id) {
+        return new File(dir, id + ".find");
     }
 
     /** Keep a finished path: whole, or not at all. */
@@ -147,6 +151,53 @@ final class JobFiles {
         labelFile(id).delete();
     }
 
+    /**
+     * Job {@code id} finds its subject again as {@code record} says: the model's id, the options
+     * that loaded it ({@code model}), the request's own label for a detection, the threshold and
+     * the limit ({@code maxGapUs}, absent for none).
+     */
+    void noteFindAgain(String id, JSONObject record) throws IOException {
+        write(findFile(id), record.toString(), "could not record find-again");
+    }
+
+    /** How job {@code id} finds its subject again, with {@code off} and {@code message} once it is off; null for none. */
+    JSONObject findAgain(String id) {
+        String text = readOrNull(findFile(id));
+        if (text == null) return null;
+        try {
+            return new JSONObject(text);
+        } catch (JSONException unreadable) {
+            return null;
+        }
+    }
+
+    /** Find-again is off for the rest of job {@code id}. */
+    void findAgainOff(String id, String reason, String message) throws IOException {
+        JSONObject record = findAgain(id);
+        if (record == null || record.has("off")) return;
+        try {
+            noteFindAgain(id, record.put("off", reason).put("message", message));
+        } catch (JSONException impossible) {
+            throw new IOException(impossible);
+        }
+    }
+
+    void removeFindAgain(String id) {
+        //noinspection ResultOfMethodCallIgnored
+        findFile(id).delete();
+    }
+
+    /** The API's {@code FindAgainState} for a find-again record. */
+    static JSONObject findAgainState(JSONObject record) {
+        try {
+            JSONObject state = new JSONObject().put("on", !record.has("off"));
+            if (record.has("off")) state.put("off", record.getString("off")).put("message", record.optString("message", ""));
+            return state;
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     /** The plugin keeps the app's access to the content URI {@code uri} for job {@code id}. */
     void noteAccess(String id, String uri) throws IOException {
         write(accessFile(id), uri, "could not record the kept access");
@@ -173,7 +224,7 @@ final class JobFiles {
 
     /**
      * Remove what no job needs: part-written files, a released job's files once it is not in
-     * {@code held}, the label of a job nothing else is kept for, and the access of a job that has
+     * {@code held}, the label and find-again record of a job nothing else is kept for, and the access of a job that has
      * ended or is not in {@code held}. Returns
      * the URIs to give up. The caller holds {@link TrackEvents#ORDER}: no file is being written.
      */
@@ -198,10 +249,12 @@ final class JobFiles {
             if (!held.contains(id) && end != null && End.RELEASED.equals(end.state)) {
                 removePath(id);
                 removeLabel(id);
+                removeFindAgain(id);
                 //noinspection ResultOfMethodCallIgnored
                 endFile(id).delete();
             } else if (!held.contains(id) && end == null && !hasPath(id)) {
                 removeLabel(id);
+                removeFindAgain(id);
             }
             if (!held.contains(id) || end != null || hasPath(id)) {
                 String uri = forgetAccess(id);

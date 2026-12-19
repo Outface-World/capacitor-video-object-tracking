@@ -16,6 +16,7 @@ import androidx.work.WorkerParameters;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -59,6 +60,8 @@ public class TrackWorker extends Worker {
     private int run;
     private long lastProgressAt = 0;
     private double lastProgress = 0;
+    /** The API's {@code FindAgainState} as this run knows it, or null for a job without find-again. */
+    private volatile String findAgainState;
 
     public TrackWorker(@NonNull Context context, @NonNull WorkerParameters params) {
         super(context, params);
@@ -162,16 +165,38 @@ public class TrackWorker extends Worker {
         }
         // Asked with ORDER free: every call of the plugin waits for ORDER, and a provider can be slow to answer.
         boolean accessEnded = !TrackEvents.PROCESS.equals(input.getString(KEY_PROCESS)) && VideoFile.accessEnded(context, video);
+        JSONObject find = files.findAgain(id);
+        Models.Loaded model = null;
+        boolean ownModel = false;
+        if (find != null && !find.has("off")) {
+            model = Models.heldBy(id);
+            if (model == null) {
+                // A later process than the one that held the model: load it again as it was loaded.
+                ExecutorService thread = Models.newThread();
+                try {
+                    model = Models.open(context, LoadRequest.parse(find.getJSONObject("model")), thread);
+                    ownModel = true;
+                } catch (Exception | Error unloadable) {
+                    thread.shutdown();
+                    find = turnOff(files, id, find, FindAgain.OFF_MODEL, "The model could not be loaded again: " + unloadable.getMessage());
+                }
+            }
+        }
+        if (find != null) findAgainState = JobFiles.findAgainState(find).toString();
         synchronized (TrackEvents.ORDER) {
             Result over = standing(Standing.At.BEGIN, files, id, accessEnded);
-            if (over != null) return over;
-            TrackEvents.running(id, run, 0);
+            if (over != null) {
+                if (ownModel) Models.close(model);
+                return over;
+            }
+            TrackEvents.running(id, run, 0, findAgainState);
         }
+        boolean finding = find != null && !find.has("off");
         boolean isBox = input.getBoolean(KEY_IS_BOX, false);
         boolean stream = input.getBoolean(KEY_STREAM, false);
         float[] coords = input.getFloatArray(KEY_COORDS);
         TrackRun track = new TrackRun(
-            () -> new FrameSource(context, video),
+            () -> new FrameSource(context, video, finding),
             coords,
             isBox,
             input.getLong(KEY_START_TIME_US, 0),
@@ -179,6 +204,17 @@ public class TrackWorker extends Worker {
             input.getLong(KEY_RANGE_END_US, Long.MAX_VALUE),
             TrackRun.BUFFER_BYTES
         );
+        if (finding) {
+            track.findAgain(
+                new TrackRun.FindAgainSettings(
+                    Models.detector(model),
+                    find.optString("label", null),
+                    (float) find.optDouble("threshold", FindAgain.DEFAULT_THRESHOLD),
+                    find.optLong("maxGapUs", Long.MAX_VALUE)
+                )
+            );
+        }
+        JSONObject record = find;
         long began = System.currentTimeMillis();
         try {
             TrackPath path = track.run(
@@ -202,6 +238,27 @@ public class TrackWorker extends Worker {
                     public void rows(boolean forward, List<TrackRow> batch) {
                         if (!stream) return;
                         TrackEvents.rows(id, run, forward, TrackRow.json(batch), batch.get(batch.size() - 1).timeUs / 1e3);
+                    }
+
+                    @Override
+                    public void label(String label) {
+                        synchronized (TrackEvents.ORDER) {
+                            if (!TrackEvents.speaks(id, run)) return;
+                            try {
+                                files.noteLabel(id, label);
+                            } catch (IOException unrecorded) {
+                                Log.w(TAG, "track " + id + ": could not record the label", unrecorded);
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void findAgainOff(String reason, String message) {
+                        synchronized (TrackEvents.ORDER) {
+                            if (TrackEvents.speaks(id, run)) turnOff(files, id, record, reason, message);
+                        }
+                        lastProgressAt = 0;
+                        report(id, lastProgress);
                     }
                 }
             );
@@ -256,7 +313,33 @@ public class TrackWorker extends Worker {
                 Result over = standing(Standing.At.FINISHED, files, id, false);
                 return over != null ? over : fail(files, id, TrackRun.REASON_FAILED, -1, String.valueOf(error.getMessage()));
             }
+        } finally {
+            if (ownModel) Models.close(model);
         }
+    }
+
+    /**
+     * Find-again is off for the rest of the job: recorded, said in this run's progress, and the
+     * model given up. Returns the record as it now stands.
+     */
+    private JSONObject turnOff(JobFiles files, String id, JSONObject record, String reason, String message) {
+        Log.w(TAG, "track " + id + ": find-again is off: " + reason + ": " + message);
+        try {
+            files.findAgainOff(id, reason, message);
+        } catch (IOException unrecorded) {
+            Log.w(TAG, "track " + id + ": could not record that find-again is off", unrecorded);
+        }
+        JSONObject now = files.findAgain(id);
+        if (now == null) {
+            try {
+                now = new JSONObject(record.toString()).put("off", reason).put("message", message);
+            } catch (JSONException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+        }
+        findAgainState = JobFiles.findAgainState(now).toString();
+        Models.release(id);
+        return now;
     }
 
     /**
@@ -300,6 +383,6 @@ public class TrackWorker extends Worker {
         lastProgressAt = now;
         lastProgress = Math.max(0, Math.min(1, progress));
         setProgressAsync(new Data.Builder().putFloat(KEY_PROGRESS, (float) lastProgress).build());
-        TrackEvents.running(id, run, lastProgress);
+        TrackEvents.running(id, run, lastProgress, findAgainState);
     }
 }

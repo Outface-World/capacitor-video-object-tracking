@@ -21,7 +21,7 @@ public class TrackEventsTest {
         final List<String> events = new ArrayList<>();
 
         @Override
-        public void progress(String id, String state, double progress, String failureJson) {
+        public void progress(String id, String state, double progress, String failureJson, String findAgainJson) {
             events.add(id + " " + state);
         }
 

@@ -15,15 +15,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
  * The models the app has loaded, for the life of the process. Each has a thread of its own, where
- * it is loaded, run and closed, so calls on one model run one at a time in the order made.
+ * it is loaded, run and closed, so calls on one model run one at a time in the order made. A track
+ * that finds its subject again holds its model until the track ends, unloaded or not.
  * {@code docs/how-it-works.md} → "Models".
  */
 final class Models {
@@ -41,6 +44,12 @@ final class Models {
         final String accelerator;
         final float[] input;
         final float[] output;
+        /** What loaded it, to load it again in a later process. */
+        final LoadRequest request;
+        /** Tracks that hold it; guarded by {@link #HOLDS}. */
+        private int holds = 0;
+        /** Taken out of the list by {@code unloadModel()}; guarded by {@link #HOLDS}. */
+        private boolean unloaded = false;
 
         Loaded(
             String id,
@@ -50,8 +59,10 @@ final class Models {
             ByteBuffer file,
             Accelerators.Chosen chosen,
             float[] input,
-            float[] output
+            float[] output,
+            LoadRequest request
         ) {
+            this.request = request;
             this.id = id;
             this.description = description;
             this.layout = layout;
@@ -74,6 +85,10 @@ final class Models {
     }
 
     private static final Map<String, Loaded> LOADED = new ConcurrentHashMap<>();
+    /** The model each track that finds again holds, by job id. */
+    private static final Map<String, Loaded> HELD = new ConcurrentHashMap<>();
+    /** Held to take or give up a hold, and to unload. */
+    private static final Object HOLDS = new Object();
 
     private Models() {}
 
@@ -85,9 +100,55 @@ final class Models {
         return id == null ? null : LOADED.get(id);
     }
 
-    /** Take the model out of the list: no call made from now on finds it. */
+    /** Take the model out of the list and nothing more: the caller closes it. */
     static Loaded remove(String id) {
         return id == null ? null : LOADED.remove(id);
+    }
+
+    /**
+     * {@code unloadModel()}: take the model out of the list, so no call made from now on finds
+     * it, and run {@code afterCalls} once the calls already made on it have run. The model is
+     * closed then, or when the last track that holds it gives it up. Null for an id not listed.
+     */
+    static Loaded unload(String id, Runnable afterCalls) {
+        synchronized (HOLDS) {
+            Loaded model = id == null ? null : LOADED.remove(id);
+            if (model == null) return null;
+            model.unloaded = true;
+            model.thread.execute(afterCalls);
+            if (model.holds == 0) close(model);
+            return model;
+        }
+    }
+
+    /** Hold the listed model {@code modelId} for job {@code jobId} until {@link #release}. False if it is not listed. */
+    static boolean hold(String jobId, String modelId) {
+        synchronized (HOLDS) {
+            Loaded model = modelId == null ? null : LOADED.get(modelId);
+            if (model == null) return false;
+            model.holds++;
+            HELD.put(jobId, model);
+            return true;
+        }
+    }
+
+    /** The model job {@code jobId} holds in this process, or null. */
+    static Loaded heldBy(String jobId) {
+        return HELD.get(jobId);
+    }
+
+    /** Job {@code jobId} needs its model no more: closed now if it was unloaded and no other track holds it. */
+    static void release(String jobId) {
+        synchronized (HOLDS) {
+            Loaded model = HELD.remove(jobId);
+            if (model != null && --model.holds == 0 && model.unloaded) close(model);
+        }
+    }
+
+    /** Close after the calls already made on it, on its own thread. */
+    static void close(Loaded model) {
+        model.thread.execute(model.runner::close);
+        model.thread.shutdown();
     }
 
     static String[] labels(String id) {
@@ -100,6 +161,13 @@ final class Models {
      * {@code src/definitions.ts} lists the reasons; nothing stays open after a refusal.
      */
     static Loaded load(Context context, LoadRequest request, ExecutorService thread) throws Refusal {
+        Loaded model = open(context, request, thread);
+        LOADED.put(model.id, model);
+        return model;
+    }
+
+    /** Load a model on {@code thread} without listing it: for a job that runs after the process that held its model. */
+    static Loaded open(Context context, LoadRequest request, ExecutorService thread) throws Refusal {
         ByteBuffer file = read(context, request);
         if (!TfliteFile.isModel(file)) {
             throw new Refusal("not-a-model", "The file is not a LiteRT model (.tflite), which Android takes");
@@ -133,9 +201,7 @@ final class Models {
         } catch (Exception | OutOfMemoryError error) {
             throw new Refusal("load-failed", "LiteRT could not run the model: " + error.getMessage());
         }
-        Loaded model = new Loaded(UUID.randomUUID().toString(), description, layout, thread, file, chosen, input, output);
-        LOADED.put(model.id, model);
-        return model;
+        return new Loaded(UUID.randomUUID().toString(), description, layout, thread, file, chosen, input, output, request);
     }
 
     /** The model file's bytes: mapped where the file allows, else read whole. */
@@ -199,6 +265,44 @@ final class Models {
         JSONArray list = new JSONArray();
         for (YoloxDecoder.Detection detection : detections) list.put(detection.json());
         return new JSONObject().put("timeMs", frame.timeUs / 1e3).put("detections", list);
+    }
+
+    /** The model as a track's detector: each run takes its turn on the model's thread with {@code detect()}'s. */
+    static FindAgain.Detector detector(Loaded model) {
+        return (frame, label) -> {
+            Future<List<YoloxDecoder.Detection>> run = model.thread.submit(() -> detect(model, frame, label));
+            try {
+                return run.get();
+            } catch (InterruptedException stopped) {
+                run.cancel(true);
+                throw stopped;
+            } catch (ExecutionException failed) {
+                Throwable cause = failed.getCause();
+                throw cause instanceof Exception ? (Exception) cause : new Exception(cause);
+            }
+        };
+    }
+
+    /** One tracking frame through {@code model}, on its thread: the detections of {@code label}, or of every label for null. */
+    static List<YoloxDecoder.Detection> detect(Loaded model, LumaFrame frame, String label) throws Exception {
+        Letterbox.fill(frame.yuv(), model.layout.width, model.layout.height, model.layout.channelsFirst, model.input);
+        model.runner.run(model.input, model.output);
+        String[] labels = model.description.labels;
+        boolean[] keep = null;
+        if (label != null) {
+            keep = new boolean[labels.length];
+            for (int i = 0; i < labels.length; i++) keep[i] = labels[i].equals(label);
+        }
+        return YoloxDecoder.decode(
+            model.output,
+            model.layout,
+            labels,
+            frame.width,
+            frame.height,
+            keep,
+            FindAgain.MIN_CONFIDENCE,
+            YoloxDecoder.DEFAULT_MAX_RESULTS
+        );
     }
 
     /** {@code benchmark()} on {@code model}'s thread. */

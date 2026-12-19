@@ -5,8 +5,9 @@ import java.util.List;
 
 /**
  * A track's rows on both sides of the start frame, and the finished path as the plugin's API
- * returns it: every row in time order. Each side is an unbroken run from the start frame that
- * ends at the range's end or with one {@code lost} row. Plain Java, so it runs under JUnit.
+ * returns it: every row in time order. Without find-again each side is an unbroken run from the
+ * start frame that ends at the range's end or with one {@code lost} row; with it, a side has no
+ * rows between a {@code lost} row and the {@code recovered} row that ends the gap. Plain Java, so it runs under JUnit.
  */
 final class TrackPath {
 

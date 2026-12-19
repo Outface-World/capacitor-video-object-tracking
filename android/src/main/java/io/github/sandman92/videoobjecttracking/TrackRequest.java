@@ -28,6 +28,11 @@ final class TrackRequest {
         Double ms(String video);
     }
 
+    /** Whether a model of this id is loaded. */
+    interface Loaded {
+        boolean has(String modelId);
+    }
+
     final String video;
     /** Microseconds. */
     final long startTimeUs;
@@ -42,6 +47,11 @@ final class TrackRequest {
     final String notificationTitle;
     /** The detection's label, for a track started from one; else null. */
     final String label;
+    /** The model that finds the subject again, or null for a track without find-again. */
+    final String findAgainModelId;
+    final float threshold;
+    /** {@code Long.MAX_VALUE} for no limit. */
+    final long maxGapUs;
 
     private TrackRequest(
         String video,
@@ -52,7 +62,10 @@ final class TrackRequest {
         float[] coords,
         boolean stream,
         String notificationTitle,
-        String label
+        String label,
+        String findAgainModelId,
+        float threshold,
+        long maxGapUs
     ) {
         this.video = video;
         this.startTimeUs = startTimeUs;
@@ -63,6 +76,9 @@ final class TrackRequest {
         this.stream = stream;
         this.notificationTitle = notificationTitle;
         this.label = label;
+        this.findAgainModelId = findAgainModelId;
+        this.threshold = threshold;
+        this.maxGapUs = maxGapUs;
     }
 
     private static Refusal invalid(String message) {
@@ -104,7 +120,12 @@ final class TrackRequest {
         };
     }
 
+    /** {@link #parse(JSONObject, Duration, Loaded)} with no model loaded. */
     static TrackRequest parse(JSONObject options, Duration duration) throws Refusal {
+        return parse(options, duration, (id) -> false);
+    }
+
+    static TrackRequest parse(JSONObject options, Duration duration, Loaded models) throws Refusal {
         Object videoValue = options.opt("video");
         if (!(videoValue instanceof String) || ((String) videoValue).isEmpty()) throw invalid("video is required");
         String video = (String) videoValue;
@@ -144,6 +165,19 @@ final class TrackRequest {
             Object labelValue = present(subject, "label");
             if (!(labelValue instanceof String)) throw invalid("subject.label is required");
             label = (String) labelValue;
+        }
+        Object findValue = present(options, "findAgain");
+        String modelId = null;
+        Double threshold = null;
+        Double maxGap = null;
+        if (findValue != null) {
+            if (!(findValue instanceof JSONObject)) throw invalid("findAgain is not an object");
+            JSONObject find = (JSONObject) findValue;
+            Object id = present(find, "modelId");
+            if (!(id instanceof String) || ((String) id).isEmpty()) throw invalid("findAgain.modelId is required");
+            modelId = (String) id;
+            threshold = number(find, "threshold", false, "findAgain.threshold");
+            maxGap = number(find, "maxGapMs", false, "findAgain.maxGapMs");
         }
 
         int scheme = video.indexOf("://");
@@ -194,6 +228,15 @@ final class TrackRequest {
             throw new Refusal("range-outside-video", "The range is not inside the video");
         }
 
+        if (modelId != null) {
+            if (hasPoints) throw new Refusal("find-again-with-points", "Points are not found again: give a box or a detection");
+            if (!models.has(modelId)) throw new Refusal("unknown-model", "No model " + modelId + " is loaded");
+            if (threshold != null && !inside(threshold)) {
+                throw new Refusal("threshold-outside-range", "findAgain.threshold is not between 0 and 1");
+            }
+            if (maxGap != null && !(maxGap > 0)) throw new Refusal("max-gap-not-positive", "findAgain.maxGapMs is not above 0");
+        }
+
         Object title = options.opt("notificationTitle");
         boolean ends = !Double.isInfinite(end);
         return new TrackRequest(
@@ -205,7 +248,10 @@ final class TrackRequest {
             box != null ? box : points,
             options.optBoolean("stream", false),
             title instanceof String && !((String) title).isEmpty() ? (String) title : null,
-            label
+            label,
+            modelId,
+            threshold == null ? FindAgain.DEFAULT_THRESHOLD : (float) (double) threshold,
+            maxGap == null ? Long.MAX_VALUE : Math.max(1, Math.round(maxGap * 1e3))
         );
     }
 }
