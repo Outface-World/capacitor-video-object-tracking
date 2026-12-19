@@ -105,12 +105,7 @@ final class Models {
         return id == null ? null : LOADED.remove(id);
     }
 
-    /**
-     * {@code unloadModel()}: take the model out of the list, so no call made from now on finds
-     * it, and run {@code afterCalls} once the calls already made on it have run: after the close
-     * where no track holds it, or before it where the last track to give it up closes it. Null for
-     * an id not listed.
-     */
+    /** {@code unloadModel()}: unlist; {@code afterCalls} runs after earlier calls, and after the close if no track holds it. */
     static Loaded unload(String id, Runnable afterCalls) {
         synchronized (HOLDS) {
             Loaded model = id == null ? null : LOADED.remove(id);
