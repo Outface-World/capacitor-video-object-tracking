@@ -1,10 +1,10 @@
 # Publishing a GitHub release tagged vX.Y.Z publishes that version to npm, and nothing else does.
-# The tag must name the version in package.json, CHANGELOG.md must have a dated entry for it, and
-# the tagged commit must be on main. A release marked pre-release goes out under the `next`
-# dist-tag; a full release under `latest`. Started by hand (Actions → Release → Run workflow), it
-# runs the same checks and ends in `npm publish --dry-run` instead, in a job that cannot publish.
-# See CONTRIBUTING.md → Releasing for the steps and the one-time npm setup. npm's trusted publisher
-# names this file, release.yml: keep the name.
+# The tag must name the version in package.json, and the tagged commit must be on main. A release
+# marked pre-release goes out under the `next` dist-tag; a full release under `latest`. Started by
+# hand (Actions → Release → Run workflow), it runs the same checks and ends in
+# `npm publish --dry-run` instead, in a job that cannot publish. See CONTRIBUTING.md → Releasing
+# for the steps and the one-time npm setup. npm's trusted publisher names this file, release.yml:
+# keep the name.
 name: Release
 
 on:
