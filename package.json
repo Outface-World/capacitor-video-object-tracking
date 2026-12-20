@@ -1,6 +1,6 @@
 {
   "name": "capacitor-video-object-tracking",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "On-device object tracking in video files for Capacitor apps on Android and iOS: follow a box or up to three points through a video, as a background job that streams its rows",
   "main": "dist/plugin.cjs.js",
   "module": "dist/esm/index.js",
