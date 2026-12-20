@@ -4,7 +4,7 @@ export interface VideoObjectTrackingPlugin {
   /**
    * Whether tracking works here: true on Android and iOS, false on the web.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   isAvailable(): Promise<AvailableResult>;
 
@@ -19,7 +19,7 @@ export interface VideoObjectTrackingPlugin {
    * A request the plugin cannot run is rejected at once. The error's `code` is a
    * `TrackRefusalReason`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   track(options: TrackOptions): Promise<TrackResult>;
 
@@ -28,7 +28,7 @@ export interface VideoObjectTrackingPlugin {
    *
    * An id the plugin does not hold resolves with the state `unknown`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   getJob(options: JobOptions): Promise<TrackJob>;
 
@@ -42,7 +42,7 @@ export interface VideoObjectTrackingPlugin {
    * this once a finished path has been read. An id the plugin does not hold resolves without
    * doing anything.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   cancel(options: JobOptions): Promise<void>;
 
@@ -50,7 +50,7 @@ export interface VideoObjectTrackingPlugin {
    * A job changed state or moved on. Sent for every job, at most five times a second while it
    * runs.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   addListener(
     eventName: 'trackProgress',
@@ -60,14 +60,14 @@ export interface VideoObjectTrackingPlugin {
   /**
    * A batch of rows from a job started with `stream: true`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   addListener(eventName: 'trackRows', listenerFunc: (event: TrackRowsEvent) => void): Promise<PluginListenerHandle>;
 
   /**
    * Remove every listener of this plugin.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   removeAllListeners(): Promise<void>;
 
@@ -83,7 +83,7 @@ export interface VideoObjectTrackingPlugin {
    * A model the plugin cannot load is rejected, and nothing stays loaded. The error's `code` is a
    * `LoadRefusalReason`.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   loadModel(options: LoadModelOptions): Promise<LoadedModel>;
 
@@ -94,7 +94,7 @@ export interface VideoObjectTrackingPlugin {
    * Rejected with `invalid-options` without an id, and `unknown-model` for an id the plugin does
    * not hold.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   unloadModel(options: ModelOptions): Promise<void>;
 
@@ -105,14 +105,14 @@ export interface VideoObjectTrackingPlugin {
    * call does not wait for a track. A request the plugin cannot run is rejected. The error's
    * `code` is a `DetectRefusalReason`.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   detect(options: DetectOptions): Promise<DetectResult>;
 
   /**
    * What the device is and which accelerators it has, for choosing between models.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   deviceInfo(): Promise<DeviceInfo>;
 
@@ -124,7 +124,7 @@ export interface VideoObjectTrackingPlugin {
    * hold, `interrupted` on iOS when the app went to the background during the runs, and
    * `failed` when a run fails.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   benchmark(options: ModelOptions): Promise<BenchmarkResult>;
 }
@@ -133,7 +133,7 @@ export interface AvailableResult {
   /**
    * False on the web, where every other method is rejected with the code `UNAVAILABLE`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   available: boolean;
 }
@@ -148,7 +148,7 @@ export interface TrackOptions {
    * the URI offers that. Where it does not and the access ends with the app's process, a job
    * that has not finished is dropped and reads as `unknown`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   video: string;
 
@@ -157,7 +157,7 @@ export interface TrackOptions {
    * the video's presentation time. The start frame is the last frame shown at or before this
    * time.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   startTimeMs: number;
 
@@ -165,14 +165,14 @@ export interface TrackOptions {
    * The part of the video to track. It must hold `startTimeMs`. Without it, the whole video is
    * tracked.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   range?: TimeRange;
 
   /**
    * The subject as a box on the start frame. Give one of `box`, `points` and `subject`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   box?: Box;
 
@@ -180,7 +180,7 @@ export interface TrackOptions {
    * The subject as one to three points on the start frame, followed together in one job. Give
    * one of `box`, `points` and `subject`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   points?: Point[];
 
@@ -190,7 +190,7 @@ export interface TrackOptions {
    * from a drawn box, and `getJob()` reports the detection's label. Give one of `box`, `points`
    * and `subject`. The model need not stay loaded.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   subject?: Detection;
 
@@ -199,7 +199,7 @@ export interface TrackOptions {
    * rows either way.
    *
    * @default false
-   * @since 0.1.0
+   * @since 0.0.1
    */
   stream?: boolean;
 
@@ -208,7 +208,7 @@ export interface TrackOptions {
    * video runs as a foreground service.
    *
    * @default "Tracking video"
-   * @since 0.1.0
+   * @since 0.0.1
    */
   notificationTitle?: string;
 
@@ -219,7 +219,7 @@ export interface TrackOptions {
    * carries `yaw`, `pitch` and `fieldOfView`, and a box may run on past the right edge onto the
    * left. Without it, the video is flat. Any other value is refused as `invalid-options`.
    *
-   * @since 0.3.0
+   * @since 0.0.1
    */
   projection?: Projection;
 }
@@ -235,7 +235,7 @@ export interface TimeRange {
    * Where the range begins, in milliseconds of the video's presentation time.
    *
    * @default 0
-   * @since 0.1.0
+   * @since 0.0.1
    */
   startMs?: number;
 
@@ -244,7 +244,7 @@ export interface TimeRange {
    * video's own end by up to 100 ms, which absorbs rounding. Without it, the range ends with
    * the video.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   endMs?: number;
 }
@@ -261,28 +261,28 @@ export interface Box {
   /**
    * The left edge, 0 to 1.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   x: number;
 
   /**
    * The top edge, 0 to 1.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   y: number;
 
   /**
    * The width as a fraction of the frame's width.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   width: number;
 
   /**
    * The height as a fraction of the frame's height.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   height: number;
 }
@@ -294,14 +294,14 @@ export interface Point {
   /**
    * 0 at the left edge, 1 at the right.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   x: number;
 
   /**
    * 0 at the top edge, 1 at the bottom.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   y: number;
 }
@@ -310,7 +310,7 @@ export interface TrackResult {
   /**
    * The job's id, for `getJob()`, `cancel()` and the events.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   jobId: string;
 }
@@ -319,7 +319,7 @@ export interface JobOptions {
   /**
    * A job id from `track()`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   jobId: string;
 }
@@ -337,33 +337,33 @@ export type TrackJobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelle
 
 export interface TrackJob {
   /**
-   * @since 0.1.0
+   * @since 0.0.1
    */
   jobId: string;
 
   /**
-   * @since 0.1.0
+   * @since 0.0.1
    */
   state: TrackJobState;
 
   /**
    * How far along the job is, 0 to 1. 1 when `done`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   progress: number;
 
   /**
    * The finished path. Only when `done`: a job is never `done` with part of a path.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   path?: TrackPath;
 
   /**
    * Why the job failed. Only when `failed`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   failure?: TrackFailure;
 
@@ -371,7 +371,7 @@ export interface TrackJob {
    * The label of the detection the track started from, for a track started with `subject`.
    * Absent for `unknown`.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   label?: string;
 }
@@ -380,7 +380,7 @@ export interface TrackPath {
   /**
    * The presentation time of the start frame, in milliseconds.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   startTimeMs: number;
 
@@ -388,7 +388,7 @@ export interface TrackPath {
    * One row per sampled frame, in time order. Frames are sampled at up to 30 a second of video,
    * counted from the start frame, which is always one of them.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   rows: TrackRow[];
 }
@@ -405,7 +405,7 @@ export interface TrackRow {
   /**
    * The frame's presentation time, in milliseconds.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   timeMs: number;
 
@@ -413,7 +413,7 @@ export interface TrackRow {
    * `tracked` while the box, or at least one point, is followed. `lost` on the row that ends a
    * side.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   state: TrackState;
 
@@ -422,21 +422,21 @@ export interface TrackRow {
    * frame before. For points, the lowest score among the points still followed. 0 on a `lost`
    * row. It compares rows of this plugin with each other and nothing else.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   confidence: number;
 
   /**
    * The box on this frame, for a box track. Absent on a `lost` row.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   box?: Box;
 
   /**
    * Each point on this frame, in the order given to `track()`, for a points track.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   points?: TrackedPoint[];
 
@@ -446,7 +446,7 @@ export interface TrackRow {
    * ±180 at the left and right edges. 0 straight overhead and underfoot. For points, the centre
    * of the points still followed.
    *
-   * @since 0.3.0
+   * @since 0.0.1
    */
   yaw?: number;
 
@@ -455,7 +455,7 @@ export interface TrackRow {
    * up and down, in degrees from -90 to 90: 0 on the horizon, the middle row of the frame,
    * positive up, 90 straight overhead.
    *
-   * @since 0.3.0
+   * @since 0.0.1
    */
   pitch?: number;
 
@@ -467,7 +467,7 @@ export interface TrackRow {
    * shorter side spans this angle shows the tracked box; the subject itself may reach up to about
    * a degree past it, as far as the track is off.
    *
-   * @since 0.3.0
+   * @since 0.0.1
    */
   fieldOfView?: number;
 }
@@ -477,21 +477,21 @@ export interface TrackedPoint {
    * `lost` from the first sampled frame where this point is lost, on that side of the start
    * frame. Each point ends on its own.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   state: TrackState;
 
   /**
    * Absent when `lost`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   x?: number;
 
   /**
    * Absent when `lost`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   y?: number;
 }
@@ -507,14 +507,14 @@ export type TrackFailureReason = 'nothing-to-follow' | 'unreadable-video' | 'fai
 
 export interface TrackFailure {
   /**
-   * @since 0.1.0
+   * @since 0.0.1
    */
   reason: TrackFailureReason;
 
   /**
    * One line that says what went wrong.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   message: string;
 
@@ -522,7 +522,7 @@ export interface TrackFailure {
    * For `nothing-to-follow` on a points track: the index of the first point with nothing under
    * it. Absent for a box.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   point?: number;
 }
@@ -561,33 +561,33 @@ export type TrackRefusalReason =
 
 export interface TrackProgressEvent {
   /**
-   * @since 0.1.0
+   * @since 0.0.1
    */
   jobId: string;
 
   /**
-   * @since 0.1.0
+   * @since 0.0.1
    */
   state: TrackJobState;
 
   /**
    * 0 to 1.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   progress: number;
 
   /**
    * Only when `failed`.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   failure?: TrackFailure;
 }
 
 export interface TrackRowsEvent {
   /**
-   * @since 0.1.0
+   * @since 0.0.1
    */
   jobId: string;
 
@@ -596,7 +596,7 @@ export interface TrackRowsEvent {
    * or that was running when the app went to the background (iOS) starts again from the start
    * frame and sends its rows again with the next number: drop the rows of earlier runs.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   run: number;
 
@@ -605,12 +605,12 @@ export interface TrackRowsEvent {
    * frame's row first. `backward`: from the start frame towards the beginning of the range,
    * sent after the forward part, rows latest first.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   direction: 'forward' | 'backward';
 
   /**
-   * @since 0.1.0
+   * @since 0.0.1
    */
   rows: TrackRow[];
 
@@ -618,7 +618,7 @@ export interface TrackRowsEvent {
    * The video time the track has reached on this side, in milliseconds: the time of the last
    * row of the batch.
    *
-   * @since 0.1.0
+   * @since 0.0.1
    */
   reachedMs: number;
 }
@@ -631,7 +631,7 @@ export interface LoadModelOptions {
    * `.tflite` file; iOS takes a `.mlpackage` or `.mlmodelc` folder. Any other URL is refused as
    * `network-url`.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   path: string;
 
@@ -639,7 +639,7 @@ export interface LoadModelOptions {
    * What the model's metadata says, for a model without it. A field given here replaces the
    * metadata's.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   description?: ModelDescription;
 }
@@ -652,33 +652,33 @@ export interface ModelDescription {
   /**
    * The layout of the model's output. `yolox` is the one the plugin decodes.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   outputType?: string;
 
   /**
    * The label of each class, in the order of the model's classes.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   labels?: string[];
 
   /**
    * The size of the image the model takes, in pixels.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   inputSize?: Size;
 }
 
 export interface Size {
   /**
-   * @since 0.2.0
+   * @since 0.0.1
    */
   width: number;
 
   /**
-   * @since 0.2.0
+   * @since 0.0.1
    */
   height: number;
 }
@@ -701,7 +701,7 @@ export interface LoadedModel {
   /**
    * The id for `detect()`, `benchmark()` and `unloadModel()`. Each load gives a new one.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   modelId: string;
 
@@ -709,7 +709,7 @@ export interface LoadedModel {
    * The description the plugin runs the model by: its metadata, with the fields of the
    * `description` option in place of the metadata's.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   description: LoadedDescription;
 
@@ -718,24 +718,24 @@ export interface LoadedModel {
    * the accelerators the system reports for the model (iOS 17.4 and later), otherwise the ones
    * the plugin allows.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   runsOn: Accelerator[];
 }
 
 export interface LoadedDescription {
   /**
-   * @since 0.2.0
+   * @since 0.0.1
    */
   outputType: OutputType;
 
   /**
-   * @since 0.2.0
+   * @since 0.0.1
    */
   labels: string[];
 
   /**
-   * @since 0.2.0
+   * @since 0.0.1
    */
   inputSize: Size;
 }
@@ -774,7 +774,7 @@ export interface ModelOptions {
   /**
    * A model id from `loadModel()`.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   modelId: string;
 }
@@ -783,7 +783,7 @@ export interface DetectOptions {
   /**
    * A model id from `loadModel()`.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   modelId: string;
 
@@ -791,7 +791,7 @@ export interface DetectOptions {
    * The video file on the device, as for `track()`: an absolute path, a `file://` URL or, on
    * Android, a `content://` URI.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   video: string;
 
@@ -799,14 +799,14 @@ export interface DetectOptions {
    * The time of the frame, in milliseconds of the video's presentation time. The frame used is
    * the last one shown at or before it.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   timeMs: number;
 
   /**
    * Keep only detections with these labels. Each must be one of the model's labels.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   labels?: string[];
 
@@ -814,7 +814,7 @@ export interface DetectOptions {
    * Drop detections whose confidence is under this, 0 to 1.
    *
    * @default 0.25
-   * @since 0.2.0
+   * @since 0.0.1
    */
   minConfidence?: number;
 
@@ -822,7 +822,7 @@ export interface DetectOptions {
    * Return at most this many detections, the most confident.
    *
    * @default 100
-   * @since 0.2.0
+   * @since 0.0.1
    */
   maxResults?: number;
 
@@ -833,7 +833,7 @@ export interface DetectOptions {
    * detection also carries `yaw`, `pitch` and `fieldOfView`. Any other value is refused as
    * `invalid-options`.
    *
-   * @since 0.3.0
+   * @since 0.0.1
    */
   projection?: Projection;
 }
@@ -843,14 +843,14 @@ export interface DetectResult {
    * The presentation time of the frame used, in milliseconds: the last frame at or before
    * `timeMs`. Pass it to `track()` as `startTimeMs` with a detection as `subject`.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   timeMs: number;
 
   /**
    * The subjects in the frame, the most confident first. Empty when the frame has none.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   detections: Detection[];
 }
@@ -859,21 +859,21 @@ export interface Detection {
   /**
    * Where the subject is, as fractions of the frame as displayed (after the video's rotation).
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   box: Box;
 
   /**
    * The model's label for the subject, as the model names it.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   label: string;
 
   /**
    * The model's confidence in the detection, 0 to 1.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   confidence: number;
 
@@ -881,7 +881,7 @@ export interface Detection {
    * Equirectangular videos only: the direction of the box's centre across, degrees, as
    * `TrackRow.yaw`.
    *
-   * @since 0.3.0
+   * @since 0.0.1
    */
   yaw?: number;
 
@@ -889,7 +889,7 @@ export interface Detection {
    * Equirectangular videos only: the direction of the box's centre up and down, degrees, as
    * `TrackRow.pitch`.
    *
-   * @since 0.3.0
+   * @since 0.0.1
    */
   pitch?: number;
 
@@ -897,7 +897,7 @@ export interface Detection {
    * Equirectangular videos only: the angle across a circle round `yaw` and `pitch` that holds
    * the box, degrees, as `TrackRow.fieldOfView`.
    *
-   * @since 0.3.0
+   * @since 0.0.1
    */
   fieldOfView?: number;
 }
@@ -938,7 +938,7 @@ export type DetectRefusalReason =
 
 export interface DeviceInfo {
   /**
-   * @since 0.2.0
+   * @since 0.0.1
    */
   platform: 'android' | 'ios';
 
@@ -946,7 +946,7 @@ export interface DeviceInfo {
    * The device's model: the maker and model on Android (`Google Pixel 8a`), the model
    * identifier on iOS (`iPhone16,1`).
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   model: string;
 
@@ -954,21 +954,21 @@ export interface DeviceInfo {
    * The chip's maker and model, on Android 12 and later. Absent where the system does not name
    * it, and always on iOS.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   chip?: string;
 
   /**
    * The device's memory, in bytes.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   memoryBytes: number;
 
   /**
    * The version of Android or iOS, such as `16` or `18.2`.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   osVersion: string;
 
@@ -976,7 +976,7 @@ export interface DeviceInfo {
    * Each accelerator of the platform and whether the device has it. On iOS the Neural Engine,
    * the GPU and the CPU; on Android the GPU, the CPU and the NPU.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   accelerators: AcceleratorInfo[];
 }
@@ -992,12 +992,12 @@ export type AcceleratorState = 'available' | 'not-available' | 'unknown' | 'not-
 
 export interface AcceleratorInfo {
   /**
-   * @since 0.2.0
+   * @since 0.0.1
    */
   accelerator: Accelerator;
 
   /**
-   * @since 0.2.0
+   * @since 0.0.1
    */
   state: AcceleratorState;
 }
@@ -1006,28 +1006,28 @@ export interface BenchmarkResult {
   /**
    * The median time of one run of the model, in milliseconds.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   medianMs: number;
 
   /**
    * How many runs were timed.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   runs: number;
 
   /**
    * How many runs warmed the model up first, untimed.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   warmUpRuns: number;
 
   /**
    * What ran the model, as `loadModel()` reports it.
    *
-   * @since 0.2.0
+   * @since 0.0.1
    */
   runsOn: Accelerator[];
 }
