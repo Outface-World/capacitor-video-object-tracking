@@ -146,11 +146,11 @@ unless they are given a clip.
 
 ## Releasing
 
-1. Set the version in `package.json` and date its entry in `CHANGELOG.md` (`## X.Y.Z (YYYY-MM-DD)`).
+1. Set the version in `package.json`.
 2. Merge to `main`.
-3. Publish a GitHub release tagged `vX.Y.Z` on that commit. `release.yml` checks the tag, the
-   version and the changelog, runs the lint, the three unit suites and the iOS build, and runs
-   `npm publish`. A release marked pre-release is published under the `next` dist-tag.
+3. Publish a GitHub release tagged `vX.Y.Z` on that commit, its notes made with **Generate release
+   notes**. The release notes are the record of what changed. `release.yml` checks the tag and the
+   version, runs the lint, the three unit suites and the iOS build, and runs `npm publish`. A release marked pre-release is published under the `next` dist-tag.
 4. Running `Release` by hand does the same checks and ends in `npm publish --dry-run`.
 
 One-time npm setup: the package's trusted publisher on npmjs.com names this repository and
