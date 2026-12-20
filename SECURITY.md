@@ -14,8 +14,10 @@ Say which version and platform, what an attacker can do, and how to reproduce it
 
 ## What the plugin touches
 
-- It reads the video file an app names, by file path or content URI, and nothing else of the
-  app's data.
+- It reads the video file an app names, by file path or content URI, and the model file an app
+  names, by file path or a path inside the app's bundle, and nothing else of the app's data.
+- On iOS a `.mlpackage` model is compiled on its first load and the compiled copy is kept in the
+  app's caches (`<Caches>/video-object-tracking/models/`) between launches.
 - It makes no network request and declares no network permission. A network URL is refused.
 - On Android a job's rows are kept in the app's files that are not backed up
   (`<no-backup files>/video-object-tracking/`) until the app releases the job with `cancel()`.

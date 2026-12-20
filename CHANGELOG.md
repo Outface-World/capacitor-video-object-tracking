@@ -27,6 +27,6 @@ Every release is listed here, newest first. Versions follow [semantic versioning
   run one at a time; later ones queue.
 - With `stream`, a running track sends its rows in `trackRows` events, forwards from the start
   frame first.
-- `isAvailable()` is false on the web, where every other method is refused as `UNAVAILABLE`.
+- `isAvailable()` is false on the web, where every other method but the listener methods is refused as `UNAVAILABLE`.
 - Capacitor 7 and 8, Android 7.0 (API 24) and iOS 15, with Swift Package Manager and CocoaPods.
 - An example app that draws a streamed track over the playing video.

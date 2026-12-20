@@ -25,7 +25,7 @@ npx cap sync
 | Android | 7.0 (API 24) |
 | iOS | 15, with Swift Package Manager or CocoaPods |
 
-There is no web implementation: on the web `isAvailable()` resolves `{ available: false }` and the other methods reject with the code `UNAVAILABLE`.
+There is no web implementation: on the web `isAvailable()` resolves `{ available: false }` and the other methods reject with the code `UNAVAILABLE`. Adding and removing listeners works on the web, and no event comes.
 
 ## Usage
 
@@ -89,7 +89,7 @@ const { jobId } = await VideoObjectTracking.track({ video, startTimeMs: timeMs, 
 The app supplies the model: the plugin loads a file and ships none.
 
 - **The output type.** The plugin decodes one layout, YOLOX's: one output of shape `[1, N, 5 + C]`, a row for each anchor of the strides 8, 16 and 32 (`N` is the sum of `(W / s) × (H / s)`), each row the box's centre and size relative to its anchor, the objectness and one score per class, both already between 0 and 1. A model of another layout is refused as `unsupported-output-type` (a pose, segmentation or other output) or as `model-mismatch` (a layout that does not fit its description). The output of Ultralytics YOLOv8 and v11 is not decoded.
-- **The files.** Android takes a `.tflite` file for LiteRT. iOS takes a Core ML `.mlpackage` or `.mlmodelc` folder; a `.mlpackage` is compiled on the device the first time it loads, and `loadModel()` returns after that. A model is a file on the device (an absolute path or a `file://` URL) or a path inside the app's bundle: the web assets are `public/` there on both platforms. Unpacking a downloaded archive is the app's concern. Floating-point models only: a model of whole numbers only (fully quantised) is refused as `model-mismatch`.
+- **The files.** Android takes a `.tflite` file for LiteRT. iOS takes a Core ML `.mlpackage` or `.mlmodelc` folder; a `.mlpackage` is compiled on the device the first time it loads, and `loadModel()` returns after that. A model is a file on the device (an absolute path or a `file://` URL) or a path inside the app's bundle: the web assets are `public/` there on both platforms. Unpacking a downloaded archive is the app's concern. Models with float32 input and output only: a model whose input or output is of another type (float16, or whole numbers in a fully quantised model) is refused as `model-mismatch`.
 - **The metadata.** The plugin reads one entry, `detector`, a JSON object with `outputType` (`"yolox"`), `labels` (the class names in class order) and `inputSize` (`{ "width": 416, "height": 416 }`). In a `.tflite` file it is a metadata entry of the model; in Core ML it is a user-defined metadata entry. A model without it loads with the `description` option, whose fields replace the metadata's.
 - **What the plugin gives a model.** The frame, turned upright, is scaled to fit the input size with its aspect kept and placed at the top left; the rest is grey (114). One float32 image input, in BGR order, with values from 0 to 255, channels last or first. This is how YOLOX is trained. The boxes are mapped back to the frame as displayed.
 - **Detections.** `detect()` reads the last frame at or before the time and returns any class the labels name: each anchor gives its most likely label, with a confidence of the objectness times that label's score. Overlapping boxes of one label (intersection over union above 0.45) are kept once, the most confident, and so are boxes of different labels over 0.7. By default detections under a confidence of 0.25 are dropped and at most 100 are returned. Calls on one model run one at a time; `detect()` does not wait for a track.
@@ -153,6 +153,16 @@ How long `detect()` took on one frame of a 1080p clip (the example app's object 
 | iOS simulator: iPhone 18 Pro, iOS 27.0, on the same Mac; debug build | 212 ms | 14.3 ms |
 | Android phone | not measured | not measured |
 | iPhone | not measured | not measured |
+
+## Errors
+
+A method that refuses rejects with an error whose `code` says why. The codes of `track()`, `loadModel()` and `detect()` are the types `TrackRefusalReason`, `LoadRefusalReason` and `DetectRefusalReason` in [`src/definitions.ts`](src/definitions.ts), with what each means:
+
+| Method | Codes |
+|---|---|
+| `track()` | `UNAVAILABLE`, `invalid-options`, `network-url`, `no-subject`, `box-and-points`, `too-many-points`, `position-outside-frame`, `empty-range`, `start-outside-range`, `range-outside-video` |
+| `loadModel()` | `UNAVAILABLE`, `invalid-options`, `network-url`, `no-file`, `not-a-model`, `missing-description`, `unsupported-output-type`, `model-mismatch`, `load-failed` |
+| `detect()` | `UNAVAILABLE`, `invalid-options`, `network-url`, `unknown-model`, `unknown-label`, `confidence-outside-range`, `max-results-below-one`, `unreadable-video`, `time-outside-video`, `interrupted` (iOS), `failed` |
 
 ## API
 
@@ -437,7 +447,7 @@ hold, `interrupted` on iOS when the app went to the background during the runs, 
 
 | Prop            | Type                 | Description                                                                         | Since |
 | --------------- | -------------------- | ----------------------------------------------------------------------------------- | ----- |
-| **`available`** | <code>boolean</code> | False on the web, where every other method is rejected with the code `UNAVAILABLE`. | 0.1.0 |
+| **`available`** | <code>boolean</code> | False on the web, where every other method but the listener methods is rejected with the code `UNAVAILABLE`. | 0.1.0 |
 
 
 #### TrackResult

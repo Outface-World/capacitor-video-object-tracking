@@ -195,8 +195,10 @@ part of a path.
 ## Models
 
 `Models` holds the loaded models for the life of the process, by id, on both platforms. A model is
-loaded, checked, run and closed on a thread of its own (a serial queue on iOS), so calls on one
-model run one at a time in the order made, and a slow model holds up only its own calls.
+loaded, checked, run and closed on a thread of its own on Android. On iOS loads run on one shared
+concurrent queue, several at once, and a loaded model's calls run on a serial queue of its own. On
+both platforms calls on one model run one at a time in the order made, and a slow model holds up
+only its own calls.
 
 - **Loading.** `LoadRequest` checks the options and `ModelDescription.resolve` merges the file's
   metadata with the `description` option, naming every field still missing. Android reads the

@@ -132,9 +132,11 @@ The detection table is filled from the example app with the test model: **Benchm
 1. Set the version in `package.json` and date its entry in `CHANGELOG.md` (`## X.Y.Z (YYYY-MM-DD)`).
 2. Merge to `main`.
 3. Publish a GitHub release tagged `vX.Y.Z` on that commit. `release.yml` checks the tag, the
-   version and the changelog, runs the lint, the three unit suites and the iOS build, and runs
-   `npm publish`. A release marked pre-release is published under the `next` dist-tag.
-4. Running `Release` by hand does the same checks and ends in `npm publish --dry-run`.
+   version and the changelog, runs ESLint and Prettier (not SwiftLint, which CI runs on every pull request), the three unit
+   suites and the iOS build, and runs `npm publish`. A release marked pre-release is published
+   under the `next` dist-tag.
+4. Running `Release` by hand does the same checks but the tag check, and ends in
+   `npm publish --dry-run`.
 
 One-time npm setup: the package's trusted publisher on npmjs.com names this repository and
 `release.yml`. `npm publish --provenance` needs the repository to be public.
