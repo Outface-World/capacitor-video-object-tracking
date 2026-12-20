@@ -43,9 +43,15 @@ jobs:
       - name: Publish
         env:
           DIST_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -eu
-          # npm exchanges the job's OIDC token with the registry's trusted publisher.
+          # npm tries the registry's trusted publisher with the job's OIDC token first, and falls
+          # back to NPM_TOKEN, which a package needs for its first publish (npm offers a trusted
+          # publisher only for a package that exists).
+          # shellcheck disable=SC2016 # npm expands the variable when it reads the file
+          echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$RUNNER_TEMP/.npmrc"
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
           npm publish --provenance --access public --tag "$DIST_TAG"
           echo "published capacitor-video-object-tracking@$(node -p "require('./package.json').version") as $DIST_TAG"
 
