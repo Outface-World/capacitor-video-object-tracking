@@ -154,4 +154,5 @@ unless they are given a clip.
 4. Running `Release` by hand does the same checks and ends in `npm publish --dry-run`.
 
 One-time npm setup: the package's trusted publisher on npmjs.com names this repository and
-`release.yml`. `npm publish --provenance` needs the repository to be public.
+`release.yml`. npm offers a trusted publisher only once the package exists, so the first publish
+signs in with the repository secret `NPM_TOKEN`, a granular npm token with write access. `npm publish --provenance` needs the repository to be public.
