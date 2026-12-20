@@ -16,13 +16,10 @@ final class TrackRequest {
     static final double END_SLACK_MS = 100;
 
     /** {@code track()} refuses the request. */
-    static final class Refusal extends Exception {
-
-        final String code;
+    static final class Refusal extends io.github.sandman92.videoobjecttracking.Refusal {
 
         Refusal(String code, String message) {
-            super(message);
-            this.code = code;
+            super(code, message);
         }
     }
 
@@ -30,6 +27,16 @@ final class TrackRequest {
     interface Duration {
         Double ms(String video);
     }
+
+    /** The video's frame as displayed, {@code [width, height]}, or null if it can't be opened. */
+    interface Shape {
+        int[] shown(String video);
+    }
+
+    /** The one value of the {@code projection} option. */
+    static final String EQUIRECTANGULAR = "equirectangular";
+    /** How far an equirectangular frame's width may be from twice its height, as a share of it. */
+    static final double SHAPE_SLACK = 0.01;
 
     final String video;
     /** Microseconds. */
@@ -43,6 +50,10 @@ final class TrackRequest {
     final boolean stream;
     /** Null for the default. */
     final String notificationTitle;
+    /** The detection's label, for a track started from one; else null. */
+    final String label;
+    /** The video is equirectangular: {@code projection: 'equirectangular'}. */
+    final boolean sphere;
 
     private TrackRequest(
         String video,
@@ -52,7 +63,9 @@ final class TrackRequest {
         boolean isBox,
         float[] coords,
         boolean stream,
-        String notificationTitle
+        String notificationTitle,
+        String label,
+        boolean sphere
     ) {
         this.video = video;
         this.startTimeUs = startTimeUs;
@@ -62,6 +75,8 @@ final class TrackRequest {
         this.coords = coords;
         this.stream = stream;
         this.notificationTitle = notificationTitle;
+        this.label = label;
+        this.sphere = sphere;
     }
 
     private static Refusal invalid(String message) {
@@ -85,34 +100,64 @@ final class TrackRequest {
         return value >= 0 && value <= 1;
     }
 
+    /** The value at {@code key}, or null if it is absent or null. */
+    private static Object present(JSONObject from, String key) {
+        Object value = from.opt(key);
+        return value == JSONObject.NULL ? null : value;
+    }
+
+    /** {@code [x, y, width, height]} of the box at {@code value}, named {@code name} in a refusal. */
+    private static float[] box(Object value, String name) throws Refusal {
+        if (!(value instanceof JSONObject)) throw invalid(name + " is not an object");
+        JSONObject b = (JSONObject) value;
+        return new float[] {
+            (float) (double) number(b, "x", true, name + ".x"),
+            (float) (double) number(b, "y", true, name + ".y"),
+            (float) (double) number(b, "width", true, name + ".width"),
+            (float) (double) number(b, "height", true, name + ".height")
+        };
+    }
+
+    /**
+     * Whether {@code projection} asks for an equirectangular video: absent or null for a flat
+     * one, {@link #EQUIRECTANGULAR}, or refused as {@code invalid-options}.
+     */
+    static boolean projection(JSONObject options) throws Refusal {
+        Object value = present(options, "projection");
+        if (value == null) return false;
+        if (!EQUIRECTANGULAR.equals(value)) throw invalid("projection is not '" + EQUIRECTANGULAR + "'");
+        return true;
+    }
+
+    /** Whether a frame of {@code shown} is twice as wide as it is high, to within {@link #SHAPE_SLACK}; true when not known. */
+    static boolean equirectangular(int[] shown) {
+        if (shown == null) return true;
+        double twice = 2.0 * shown[1];
+        return twice > 0 && Math.abs(shown[0] - twice) <= SHAPE_SLACK * twice;
+    }
+
     static TrackRequest parse(JSONObject options, Duration duration) throws Refusal {
+        return parse(options, duration, (video) -> null);
+    }
+
+    static TrackRequest parse(JSONObject options, Duration duration, Shape shape) throws Refusal {
         Object videoValue = options.opt("video");
         if (!(videoValue instanceof String) || ((String) videoValue).isEmpty()) throw invalid("video is required");
         String video = (String) videoValue;
         double startTimeMs = number(options, "startTimeMs", true, "startTimeMs");
-        Object rangeValue = options.opt("range");
+        Object rangeValue = present(options, "range");
         Double rangeStart = null;
         Double rangeEnd = null;
-        if (rangeValue != null && rangeValue != JSONObject.NULL) {
+        if (rangeValue != null) {
             if (!(rangeValue instanceof JSONObject)) throw invalid("range is not an object");
             rangeStart = number((JSONObject) rangeValue, "startMs", false, "range.startMs");
             rangeEnd = number((JSONObject) rangeValue, "endMs", false, "range.endMs");
         }
-        Object boxValue = options.opt("box");
-        float[] box = null;
-        if (boxValue != null && boxValue != JSONObject.NULL) {
-            if (!(boxValue instanceof JSONObject)) throw invalid("box is not an object");
-            JSONObject b = (JSONObject) boxValue;
-            box = new float[] {
-                (float) (double) number(b, "x", true, "box.x"),
-                (float) (double) number(b, "y", true, "box.y"),
-                (float) (double) number(b, "width", true, "box.width"),
-                (float) (double) number(b, "height", true, "box.height")
-            };
-        }
-        Object pointsValue = options.opt("points");
+        Object boxValue = present(options, "box");
+        float[] box = boxValue == null ? null : box(boxValue, "box");
+        Object pointsValue = present(options, "points");
         float[] points = null;
-        if (pointsValue != null && pointsValue != JSONObject.NULL) {
+        if (pointsValue != null) {
             if (!(pointsValue instanceof JSONArray)) throw invalid("points is not a list");
             JSONArray list = (JSONArray) pointsValue;
             points = new float[2 * list.length()];
@@ -123,6 +168,20 @@ final class TrackRequest {
                 points[2 * i + 1] = (float) (double) number((JSONObject) point, "y", true, "points[" + i + "].y");
             }
         }
+        Object subjectValue = present(options, "subject");
+        float[] detected = null;
+        String label = null;
+        if (subjectValue != null) {
+            if (!(subjectValue instanceof JSONObject)) throw invalid("subject is not a detection");
+            JSONObject subject = (JSONObject) subjectValue;
+            Object detectedBox = present(subject, "box");
+            if (detectedBox == null) throw invalid("subject.box is required");
+            detected = box(detectedBox, "subject.box");
+            Object labelValue = present(subject, "label");
+            if (!(labelValue instanceof String)) throw invalid("subject.label is required");
+            label = (String) labelValue;
+        }
+        boolean sphere = projection(options);
 
         int scheme = video.indexOf("://");
         if (scheme > 0) {
@@ -133,18 +192,23 @@ final class TrackRequest {
         }
 
         boolean hasPoints = points != null && points.length > 0;
-        if (box == null && !hasPoints) throw new Refusal("no-subject", "Give a box or one to three points");
-        if (box != null && hasPoints) throw new Refusal("box-and-points", "Give a box or points, not both");
+        int given = (box != null ? 1 : 0) + (hasPoints ? 1 : 0) + (detected != null ? 1 : 0);
+        if (given == 0) throw new Refusal("no-subject", "Give a box, one to three points or a detection");
+        if (given > 1) throw new Refusal("box-and-points", "Give one of a box, points and a detection");
+        if (detected != null) box = detected;
         if (hasPoints && points.length / 2 > MAX_POINTS) {
             throw new Refusal("too-many-points", "At most " + MAX_POINTS + " points");
         }
         if (box != null) {
+            // On an equirectangular frame a box may run on past the right edge onto the left.
+            double widest = sphere ? 2 : 1;
             if (
                 !inside(box[0]) ||
                 !inside(box[1]) ||
                 !(box[2] > 0) ||
                 !(box[3] > 0) ||
-                box[0] + box[2] > 1 + 1e-6 ||
+                box[2] > 1 + 1e-6 ||
+                box[0] + box[2] > widest + 1e-6 ||
                 box[1] + box[3] > 1 + 1e-6
             ) {
                 throw new Refusal("position-outside-frame", "The box is not inside the frame");
@@ -169,6 +233,9 @@ final class TrackRequest {
         if (start < 0 || (durationMs != null && (start >= durationMs || end > durationMs + END_SLACK_MS))) {
             throw new Refusal("range-outside-video", "The range is not inside the video");
         }
+        if (sphere && !equirectangular(shape.shown(video))) {
+            throw new Refusal("not-equirectangular", "The video's frame is not twice as wide as it is high");
+        }
 
         Object title = options.opt("notificationTitle");
         boolean ends = !Double.isInfinite(end);
@@ -180,7 +247,9 @@ final class TrackRequest {
             box != null,
             box != null ? box : points,
             options.optBoolean("stream", false),
-            title instanceof String && !((String) title).isEmpty() ? (String) title : null
+            title instanceof String && !((String) title).isEmpty() ? (String) title : null,
+            label,
+            sphere
         );
     }
 }

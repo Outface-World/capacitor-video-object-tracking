@@ -85,6 +85,7 @@ final class TrackJobs {
                     .putLong(TrackWorker.KEY_RANGE_END_US, request.rangeEndUs)
                     .putFloatArray(TrackWorker.KEY_COORDS, request.coords)
                     .putBoolean(TrackWorker.KEY_IS_BOX, request.isBox)
+                    .putBoolean(TrackWorker.KEY_SPHERE, request.sphere)
                     .putBoolean(TrackWorker.KEY_STREAM, request.stream)
                     .putString(TrackWorker.KEY_TITLE, request.notificationTitle)
                     .putString(TrackWorker.KEY_PROCESS, process)
@@ -93,6 +94,7 @@ final class TrackJobs {
             .build();
         // Held until `queued` is sent: the worker's `running` waits for it.
         synchronized (TrackEvents.ORDER) {
+            if (request.label != null) files.noteLabel(id, request.label);
             keepAccess(id, request.video);
             try {
                 WorkManager.getInstance(context)
@@ -102,6 +104,7 @@ final class TrackJobs {
                     .get();
             } catch (Exception notQueued) {
                 TrackWorker.forgetAccess(context, files, id);
+                files.removeLabel(id);
                 throw notQueued;
             }
             seedChecks.begin(id);
@@ -110,9 +113,10 @@ final class TrackJobs {
         checks.execute(() ->
             seedChecks.run(id, this::started, () ->
                 new TrackRun(
-                    () -> new FrameSource(context, request.video),
+                    () -> new FrameSource(context, request.video, request.sphere ? FrameSource.SPHERE_SHORT_SIDE : FrameSource.SHORT_SIDE),
                     request.coords,
                     request.isBox,
+                    request.sphere,
                     request.startTimeUs,
                     request.rangeStartUs,
                     request.rangeEndUs,
@@ -155,6 +159,7 @@ final class TrackJobs {
             } else if (!"unknown".equals(state)) {
                 files.end(id, JobFiles.End.of(JobFiles.End.RELEASED));
                 files.removePath(id);
+                files.removeLabel(id);
             }
         }
     }
@@ -215,37 +220,45 @@ final class TrackJobs {
         JSONObject job = new JSONObject().put("jobId", id).put("progress", 0);
         if (!JobFiles.isJobId(id)) return job.put("state", "unknown");
         synchronized (TrackEvents.ORDER) {
-            JobFiles.End end = files.ended(id);
-            if (end != null) {
-                if (JobFiles.End.FAILED.equals(end.state)) return failed(job, end.reason, end.message, end.point);
-                return job.put("state", JobFiles.End.CANCELLED.equals(end.state) ? "cancelled" : "unknown");
+            JSONObject read = readJob(id, job);
+            String label = files.label(id);
+            if (label != null && !"unknown".equals(read.getString("state"))) read.put("label", label);
+            return read;
+        }
+    }
+
+    /** {@link #job} without the label. The caller holds {@link TrackEvents#ORDER}. */
+    private JSONObject readJob(String id, JSONObject job) throws Exception {
+        JobFiles.End end = files.ended(id);
+        if (end != null) {
+            if (JobFiles.End.FAILED.equals(end.state)) return failed(job, end.reason, end.message, end.point);
+            return job.put("state", JobFiles.End.CANCELLED.equals(end.state) ? "cancelled" : "unknown");
+        }
+        String path = files.readPath(id);
+        if (path != null) return job.put("state", "done").put("progress", 1).put("path", new JSONObject(path));
+        WorkInfo info = workInfo(id);
+        if (info == null) return job.put("state", "unknown");
+        switch (info.getState()) {
+            case ENQUEUED:
+            case BLOCKED:
+                // Also where a track the system stopped waits to start again.
+                return job.put("state", "queued");
+            case RUNNING:
+                return job.put("state", "running").put("progress", info.getProgress().getFloat(TrackWorker.KEY_PROGRESS, 0f));
+            case SUCCEEDED: {
+                // The worker's end is not in the files: they could not be written, or were removed.
+                Data out = info.getOutputData();
+                String reason = out.getString(TrackWorker.KEY_REASON);
+                String message = out.getString(TrackWorker.KEY_MESSAGE);
+                return failed(
+                    job,
+                    reason == null ? TrackRun.REASON_FAILED : reason,
+                    message == null ? "The job's record is no longer kept" : message,
+                    out.getInt(TrackWorker.KEY_POINT, -1)
+                );
             }
-            String path = files.readPath(id);
-            if (path != null) return job.put("state", "done").put("progress", 1).put("path", new JSONObject(path));
-            WorkInfo info = workInfo(id);
-            if (info == null) return job.put("state", "unknown");
-            switch (info.getState()) {
-                case ENQUEUED:
-                case BLOCKED:
-                    // Also where a track the system stopped waits to start again.
-                    return job.put("state", "queued");
-                case RUNNING:
-                    return job.put("state", "running").put("progress", info.getProgress().getFloat(TrackWorker.KEY_PROGRESS, 0f));
-                case SUCCEEDED: {
-                    // The worker's end is not in the files: they could not be written, or were removed.
-                    Data out = info.getOutputData();
-                    String reason = out.getString(TrackWorker.KEY_REASON);
-                    String message = out.getString(TrackWorker.KEY_MESSAGE);
-                    return failed(
-                        job,
-                        reason == null ? TrackRun.REASON_FAILED : reason,
-                        message == null ? "The job's record is no longer kept" : message,
-                        out.getInt(TrackWorker.KEY_POINT, -1)
-                    );
-                }
-                default:
-                    return failed(job, TrackRun.REASON_FAILED, "The system dropped the job", -1);
-            }
+            default:
+                return failed(job, TrackRun.REASON_FAILED, "The system dropped the job", -1);
         }
     }
 }

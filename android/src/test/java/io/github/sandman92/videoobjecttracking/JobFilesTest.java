@@ -147,6 +147,32 @@ public class JobFilesTest {
     }
 
     @Test
+    public void aLabelIsKeptWhileItsJobIsAndGoesWithIt() throws Exception {
+        JobFiles files = files();
+        assertNull(files.label(A));
+        // Running and held; done; failed; released and not held; dropped with nothing kept.
+        files.noteLabel(A, "person");
+        files.noteLabel(B, "chair");
+        files.keepPath(B, "{}");
+        files.noteLabel(C, "dog");
+        files.end(C, new JobFiles.End(JobFiles.End.FAILED, "failed", "stopped", -1));
+        files.noteLabel(D, "ball");
+        files.end(D, JobFiles.End.of(JobFiles.End.RELEASED));
+        String dropped = "12345678-1234-4234-8234-123456789abc";
+        files.noteLabel(dropped, "cat");
+
+        files.prune(Set.of(A));
+
+        assertEquals("person", files.label(A));
+        assertEquals("chair", files.label(B));
+        assertEquals("dog", files.label(C));
+        assertNull(files.label(D));
+        assertNull(files.label(dropped));
+        files.removeLabel(A);
+        assertNull(files.label(A));
+    }
+
+    @Test
     public void onlyAnIdThePluginMintedNamesAFile() {
         assertTrue(JobFiles.isJobId(A));
         assertFalse(JobFiles.isJobId(null));

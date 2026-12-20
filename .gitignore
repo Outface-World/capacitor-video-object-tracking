@@ -98,3 +98,13 @@ gradle-app.setting
 # Local tool state
 .claude/
 __pycache__/
+
+# Models: converted or downloaded by `npm run models:fetch`, never committed or packed
+/models/
+/tools/.venv/
+/example-app/src/public/models/
+*.tflite
+*.mlpackage/
+*.mlmodelc/
+*.pth
+*.onnx

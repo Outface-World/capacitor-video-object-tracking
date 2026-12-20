@@ -76,7 +76,9 @@ public final class TrackJobs {
     private let events: Events
 
     /// `open`: the frames of a request's video; a file's by default.
-    public init(events: Events, open: @escaping (TrackRequest) throws -> FrameReader = { try VideoFrames(url: $0.url) }) {
+    public init(events: Events, open: @escaping (TrackRequest) throws -> FrameReader = {
+        try VideoFrames(url: $0.url, shortSide: $0.sphere ? VideoFrames.sphereShortSide : VideoFrames.shortSide)
+    }) {
         self.events = events
         self.open = open
     }
@@ -103,8 +105,10 @@ public final class TrackJobs {
         let job = jobs[id]
         let state = job?.state
         let progress = job?.progress ?? 0
+        let label = job?.request.label
         lock.unlock()
         var result: [String: Any] = ["jobId": id, "state": state?.name ?? "unknown", "progress": 0.0]
+        if let label = label { result["label"] = label }
         switch state {
         case .running:
             result["progress"] = progress
@@ -199,7 +203,7 @@ public final class TrackJobs {
 
     private func run(_ request: TrackRequest) -> TrackRun {
         TrackRun(open: { [open] in try open(request) }, subject: request.subject, seedUs: request.startTimeUs,
-                 startUs: request.rangeStartUs, endUs: request.rangeEndUs)
+                 startUs: request.rangeStartUs, endUs: request.rangeEndUs, sphere: request.sphere)
     }
 
     /// Start the next queued track, if none is running and the app is in the foreground.

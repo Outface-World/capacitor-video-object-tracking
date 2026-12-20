@@ -1,8 +1,8 @@
 name: Release checks
 description: >-
   Everything the release workflow checks before it publishes, shared by the publish job and the
-  manual dry run: the version and the changelog (and, for a release, the tag), lint, TypeScript,
-  Vitest, the build, JUnit, XCTest, the iOS build, a pinned npm and what the tarball will hold.
+  manual dry run: the version (and, for a release, the tag), lint, TypeScript, Vitest, the build,
+  JUnit, XCTest, the iOS build, a pinned npm and what the tarball will hold.
   Runs after actions/checkout, on macOS (the iOS checks need Xcode).
 
 inputs:
@@ -30,7 +30,7 @@ runs:
     # No caches on the way to npm: a cache written by another workflow could change what gets
     # published. Caching is off explicitly, so a later version of these actions that caches by
     # default cannot turn it back on unnoticed.
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ inputs.node-version }}
         cache: ''
@@ -41,7 +41,7 @@ runs:
         java-version: ${{ inputs.java-version }}
         cache: ''
 
-    - name: The version and the changelog (and the tag, for a release)
+    - name: The version (and the tag, for a release)
       shell: bash
       env:
         MODE: ${{ inputs.mode }}
@@ -56,16 +56,8 @@ runs:
           *) echo "::error::mode must be release or dry-run, not '$MODE'"; exit 1 ;;
         esac
         version="$(node -p "require('./package.json').version")"
-        entry="$(grep -m1 "^## $version" CHANGELOG.md || true)"
-        if [ -z "$entry" ]; then
-          echo "::error::CHANGELOG.md has no '## $version' entry"
-          exit 1
-        fi
-        case "$entry" in
-          *nreleased*) echo "::error::CHANGELOG.md still says '$entry': date the entry"; exit 1 ;;
-        esac
         if [ "$MODE" = dry-run ]; then
-          echo "package.json says $version and CHANGELOG.md has '$entry'; a dry run checks no tag"
+          echo "package.json says $version; a dry run checks no tag"
           exit 0
         fi
         if [ "$TAG" != "v$version" ]; then

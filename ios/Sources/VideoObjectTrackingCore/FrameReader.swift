@@ -23,20 +23,38 @@ public protocol FrameReader: AnyObject {
     func read(fromUs: Int64, toUs: Int64, minGapUs: Int64, _ body: (LumaFrame) throws -> Bool) throws
 }
 
+/// How a video's coded frames are turned to be shown: a quarter clockwise (`right`), a half, or a
+/// quarter anticlockwise (`left`), read from its track's preferred transform.
+enum Turn {
+    case none
+    case right
+    case down
+    case left
+
+    init(_ t: CGAffineTransform) {
+        if t.a == 0 && t.b == 1 && t.c == -1 && t.d == 0 {
+            self = .right
+        } else if t.a == 0 && t.b == -1 && t.c == 1 && t.d == 0 {
+            self = .left
+        } else if t.a == -1 && t.d == -1 {
+            self = .down
+        } else {
+            self = .none
+        }
+    }
+
+    var isQuarter: Bool { self == .right || self == .left }
+}
+
 /// A video file's frames through `AVAssetReader`, scaled by the decoder to 360 px on the short
-/// side and turned the way the video is shown.
+/// side (720 px for an equirectangular video) and turned the way the video is shown.
 public final class VideoFrames: FrameReader {
-    static let shortSide = 360
+    public static let shortSide = 360
+    /// Short side of an equirectangular tracking frame: 4 pixels a degree, which the tracker's views are cut from.
+    public static let sphereShortSide = 720
     /// How much earlier than asked a read starts: a frame already showing when the reader's range
     /// begins comes stamped with the range's start, so it must fall before `fromUs` to be skipped.
     static let trimLeadUs: Int64 = 5_000
-
-    private enum Turn {
-        case none
-        case right
-        case down
-        case left
-    }
 
     private let asset: AVURLAsset
     private let track: AVAssetTrack
@@ -48,29 +66,32 @@ public final class VideoFrames: FrameReader {
     public var width: Int { turn == .right || turn == .left ? readHeight : readWidth }
     public var height: Int { turn == .right || turn == .left ? readWidth : readHeight }
 
-    public init(url: URL) throws {
+    /// Frames `shortSide` pixels on their short side, at most.
+    public init(url: URL, shortSide: Int = VideoFrames.shortSide) throws {
         guard FileManager.default.fileExists(atPath: url.path) else { throw Unreadable("no such file") }
         asset = AVURLAsset(url: url)
         guard let video = asset.tracks(withMediaType: .video).first else { throw Unreadable("no video track") }
         track = video
         let natural = video.naturalSize
         guard natural.width > 0, natural.height > 0 else { throw Unreadable("no frame size") }
-        let t = video.preferredTransform
-        if t.a == 0 && t.b == 1 && t.c == -1 && t.d == 0 {
-            turn = .right
-        } else if t.a == 0 && t.b == -1 && t.c == 1 && t.d == 0 {
-            turn = .left
-        } else if t.a == -1 && t.d == -1 {
-            turn = .down
-        } else {
-            turn = .none
-        }
-        let scale = min(1, CGFloat(Self.shortSide) / min(natural.width, natural.height))
+        turn = Turn(video.preferredTransform)
+        let scale = min(1, CGFloat(shortSide) / min(natural.width, natural.height))
         // Even, for 4:2:0.
         readWidth = max(2, Int((natural.width * scale / 2).rounded()) * 2)
         readHeight = max(2, Int((natural.height * scale / 2).rounded()) * 2)
         let seconds = CMTimeGetSeconds(asset.duration)
         durationUs = seconds.isFinite && seconds > 0 ? Int64((seconds * 1e6).rounded()) : 0
+    }
+
+    /// The video's frame as displayed, (width, height) after its rotation; nil if `url` can't be
+    /// opened as video. Reads the file's header only.
+    public static func shownSize(_ url: URL) -> (Int, Int)? {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let video = AVURLAsset(url: url).tracks(withMediaType: .video).first else { return nil }
+        let natural = video.naturalSize
+        guard natural.width > 0, natural.height > 0 else { return nil }
+        let (w, h) = (Int(natural.width.rounded()), Int(natural.height.rounded()))
+        return Turn(video.preferredTransform).isQuarter ? (h, w) : (w, h)
     }
 
     /// The video's duration, milliseconds; nil if `url` can't be opened as video.

@@ -15,6 +15,12 @@ final class TrackRequestTests: XCTestCase {
         return try XCTUnwrap(root["cases"] as? [[String: Any]])
     }
 
+    /// A case's `shownSize`, (width, height); nil when absent or null.
+    static func shownSize(_ item: [String: Any]) -> (Int, Int)? {
+        guard let size = item["shownSize"] as? [Int], size.count == 2 else { return nil }
+        return (size[0], size[1])
+    }
+
     func testEveryCaseIsRefusedWithItsCodeOrAccepted() throws {
         let cases = try Self.vectors()
         XCTAssertGreaterThan(cases.count, 30)
@@ -23,10 +29,11 @@ final class TrackRequestTests: XCTestCase {
             let options = try XCTUnwrap(item["options"] as? [String: Any], name)
             let duration = item["durationMs"] as? Double
             let expected = item["code"] as? String
+            let shown = Self.shownSize(item)
             do {
-                _ = try TrackRequest(options) { _ in duration }
+                _ = try TrackRequest(options, durationMs: { _ in duration }, shownSize: { _ in shown })
                 XCTAssertNil(expected, "\(name): accepted, expected \(expected ?? "")")
-            } catch let refusal as TrackRefusal {
+            } catch let refusal as Refusal {
                 XCTAssertEqual(refusal.code, expected, "\(name): \(refusal.message)")
                 XCTAssertFalse(refusal.message.isEmpty, name)
             }
@@ -56,5 +63,17 @@ final class TrackRequestTests: XCTestCase {
         let open = try TrackRequest(["video": "/data/clip.mp4", "startTimeMs": 0, "points": [["x": 0.5, "y": 0.5]]]) { _ in nil }
         XCTAssertEqual(open.rangeEndUs, .max, "no end and no duration: to the end of the file")
         XCTAssertFalse(open.stream)
+    }
+
+    func testASubjectIsTrackedByItsBoxAndKeepsItsLabel() throws {
+        let request = try TrackRequest([
+            "video": "/data/clip.mp4", "startTimeMs": 0,
+            "subject": ["label": "chair", "confidence": 0.8, "box": ["x": 0.25, "y": 0.5, "width": 0.125, "height": 0.25]]
+        ]) { _ in 10_000 }
+        XCTAssertEqual(request.subject, .box(x: 0.25, y: 0.5, width: 0.125, height: 0.25))
+        XCTAssertEqual(request.label, "chair")
+        let drawn = try TrackRequest(["video": "/data/clip.mp4", "startTimeMs": 0,
+                                      "box": ["x": 0.25, "y": 0.5, "width": 0.125, "height": 0.25]]) { _ in 10_000 }
+        XCTAssertNil(drawn.label)
     }
 }

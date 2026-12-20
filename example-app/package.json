@@ -7,7 +7,8 @@
     "start": "vite",
     "build": "vite build",
     "sync": "vite build && cap sync",
-    "clip": "node scripts/make-clip.mjs"
+    "clip": "node scripts/make-clip.mjs",
+    "clip:sphere": "node scripts/make-sphere-clip.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.0.0",
@@ -15,7 +16,8 @@
     "@capacitor/filesystem": "^8.0.0",
     "@capacitor/ios": "^8.0.0",
     "@capawesome/capacitor-file-picker": "^8.0.0",
-    "capacitor-video-object-tracking": "file:.."
+    "capacitor-video-object-tracking": "file:..",
+    "fflate": "^0.8.4"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.0.0",
