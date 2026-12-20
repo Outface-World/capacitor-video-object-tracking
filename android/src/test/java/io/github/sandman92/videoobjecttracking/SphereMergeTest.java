@@ -203,7 +203,7 @@ public class SphereMergeTest {
     }
 
     @Test
-    public void theMergeOfManyBoxesTakesTimeInProportionToThePairsThatOverlap() throws Exception {
+    public void aMergeOfManyBoxesMatchesComparingEveryPairAndPrintsBothTimes() throws Exception {
         java.util.Random random = new java.util.Random(60);
         List<SphereDetect.Found> all = seen(randomBoxes(random, 100, false));
         long began = System.nanoTime();

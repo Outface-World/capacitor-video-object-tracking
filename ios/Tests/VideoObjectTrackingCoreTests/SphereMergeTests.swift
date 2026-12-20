@@ -164,7 +164,7 @@ final class SphereMergeTests: XCTestCase {
         print("SphereMergeTests pairs \(pairs), left out uncompared \(left)")
     }
 
-    func testTheMergeOfManyBoxesTakesTimeInProportionToThePairsThatOverlap() {
+    func testAMergeOfManyBoxesMatchesComparingEveryPairAndPrintsBothTimes() {
         var random = Seeded(state: 60)
         let all = Self.randomBoxes(&random, perView: 40, decode: false)
         var began = Date()

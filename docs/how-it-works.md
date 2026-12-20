@@ -339,8 +339,9 @@ the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centr
   a different view or every view that sees both returns one, the merge cannot tell them from one
   subject seen twice, and joins them: two overlapping by half, and one inside another where both
   have one label or the inner is more than a tenth of the outer's size.
-- **The merge's cost.** The merge compares only pairs that can be one subject, and its time grows
-  with those pairs. A box's reach is the largest angle from its centre to its outline. In the view
+- **The merge's cost.** The merge checks every pair from two views against two cheap bounds, and
+  compares in full and queues only the pairs that pass them, so it never rescans every two groups
+  after a join. A box's reach is the largest angle from its centre to its outline. In the view
   pointed between two boxes θ apart, a box whose centre is θ/2 from the middle and whose reach is
   r lies from tan(θ/2 − r) to tan(θ/2 + r) along the line through its centre, and within
   sin r / cos(θ/2 + r) of that line, while θ/2 + r is under 80°. Two such regions whose middles lie
