@@ -816,3 +816,7 @@ high, with yaw across it and pitch down it. Nothing checks that the file is stit
 <code>'available' | 'not-available' | 'unknown' | 'not-supported'</code>
 
 </docgen-api>
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

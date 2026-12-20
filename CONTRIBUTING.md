@@ -38,6 +38,7 @@ to how a subject is followed, sampled or lost is made on both, with the same tes
 |---|---|
 | `npm run build` | `docgen`, `tsc`, `rollup` |
 | `npm run lint` / `npm run fmt` | ESLint, Prettier (TypeScript and Java) and SwiftLint; `fmt` fixes what it can |
+| `npm run typecheck` | `tsc --noEmit` over the source and over the tests |
 | `npm test` | Vitest: the web stub, the shared test vectors against the API's reasons, and the package's declared versions and permissions |
 | `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, the job files, the order of a job's events, a run's standing, the refusals, and the model checks, letterbox, decoder and benchmark |
 | `npm run test:ios` | XCTest on the Mac (`swift test`): the same suites in Swift, plus the frame reader on generated video files and the models in `models/ios/` on the object clips |
@@ -137,8 +138,8 @@ unless they are given a clip.
 ## The workflows
 
 - `ci.yml` runs on every pull request and on `main`, on GitHub's runners. `Checks` (macOS) builds,
-  lints, runs Vitest, JUnit and XCTest, and runs `npm run verify`. The `Capacitor 7 app` and
-  `Capacitor 8 app` jobs run `npm run test:app` for Android (Linux) and for iOS with Swift Package
+  lints, typechecks, runs Vitest, JUnit and XCTest, and runs `npm run verify`. The
+  `Capacitor 7 app` and `Capacitor 8 app` jobs run `npm run test:app` for Android (Linux) and for iOS with Swift Package
   Manager and with CocoaPods (macOS). `Workflow checks` runs zizmor and actionlint. `Verify` passes
   when every other job has.
 - `release.yml` publishes to npm when a GitHub release is published, and at no other time.
