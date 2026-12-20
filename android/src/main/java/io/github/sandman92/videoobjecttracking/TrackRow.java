@@ -19,13 +19,25 @@ final class TrackRow {
     final boolean[] tracked;
     /** 0–1; 0 when nothing is tracked. */
     final float confidence;
+    /**
+     * For an equirectangular track, {@code [yaw, pitch, fieldOfView]} in degrees: the direction
+     * of the subject's centre and the angle across the circle round it that holds the subject.
+     * Null for a flat track and on a {@code lost} row.
+     */
+    final double[] sphere;
 
-    private TrackRow(long timeUs, boolean isBox, float[] values, boolean[] tracked, float confidence) {
+    private TrackRow(long timeUs, boolean isBox, float[] values, boolean[] tracked, float confidence, double[] sphere) {
         this.timeUs = timeUs;
         this.isBox = isBox;
         this.values = values;
         this.tracked = tracked;
         this.confidence = confidence;
+        this.sphere = sphere;
+    }
+
+    /** A row of an equirectangular track, {@code values} normalised to the equirectangular frame. */
+    static TrackRow sphere(long timeUs, boolean isBox, float[] values, boolean[] tracked, float confidence, double[] sphere) {
+        return new TrackRow(timeUs, isBox, values, tracked, confidence, sphere);
     }
 
     /** The row for {@code tracker} as it stands on the frame at {@code timeUs}, {@code width × height} pixels. */
@@ -47,7 +59,7 @@ final class TrackRow {
                 values[2 * i + 1] = (tracker.y(i) + 0.5f) / height;
             }
         }
-        return new TrackRow(timeUs, tracker.isBox, values, tracked, tracker.anyAlive() ? tracker.confidence() : 0f);
+        return new TrackRow(timeUs, tracker.isBox, values, tracked, tracker.anyAlive() ? tracker.confidence() : 0f, null);
     }
 
     boolean anyTracked() {
@@ -76,6 +88,9 @@ final class TrackRow {
 
     /** Positions to a 100,000th of the frame. */
     private static final int SPACE_DIGITS = 5;
+
+    /** Directions and angles to a 1,000th of a degree. */
+    private static final int ANGLE_DIGITS = 3;
 
     /** Milliseconds, to the microsecond. */
     static void timeMs(StringBuilder out, long timeUs) {
@@ -118,6 +133,14 @@ final class TrackRow {
                 }
             }
             out.append(']');
+        }
+        if (any && sphere != null) {
+            out.append(",\"yaw\":");
+            number(out, sphere[0], ANGLE_DIGITS);
+            out.append(",\"pitch\":");
+            number(out, sphere[1], ANGLE_DIGITS);
+            out.append(",\"fieldOfView\":");
+            number(out, sphere[2], ANGLE_DIGITS);
         }
         out.append('}');
     }

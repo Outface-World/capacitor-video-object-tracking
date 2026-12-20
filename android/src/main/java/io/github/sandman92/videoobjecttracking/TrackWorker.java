@@ -34,6 +34,8 @@ public class TrackWorker extends Worker {
     /** {@code [x, y, width, height]} for a box, {@code [x0, y0, …]} for points, normalised. */
     static final String KEY_COORDS = "coords";
     static final String KEY_IS_BOX = "isBox";
+    /** The video is equirectangular. */
+    static final String KEY_SPHERE = "sphere";
     static final String KEY_STREAM = "stream";
     static final String KEY_TITLE = "title";
     /** {@link TrackEvents#PROCESS} of the process that took the request. */
@@ -170,10 +172,12 @@ public class TrackWorker extends Worker {
         boolean isBox = input.getBoolean(KEY_IS_BOX, false);
         boolean stream = input.getBoolean(KEY_STREAM, false);
         float[] coords = input.getFloatArray(KEY_COORDS);
+        boolean sphere = input.getBoolean(KEY_SPHERE, false);
         TrackRun track = new TrackRun(
-            () -> new FrameSource(context, video),
+            () -> new FrameSource(context, video, sphere ? FrameSource.SPHERE_SHORT_SIDE : FrameSource.SHORT_SIDE),
             coords,
             isBox,
+            sphere,
             input.getLong(KEY_START_TIME_US, 0),
             input.getLong(KEY_RANGE_START_US, 0),
             input.getLong(KEY_RANGE_END_US, Long.MAX_VALUE),

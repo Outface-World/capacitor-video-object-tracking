@@ -7,7 +7,8 @@
     "start": "vite",
     "build": "vite build",
     "sync": "vite build && cap sync",
-    "clip": "node scripts/make-clip.mjs"
+    "clip": "node scripts/make-clip.mjs",
+    "clip:sphere": "node scripts/make-sphere-clip.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.0.0",

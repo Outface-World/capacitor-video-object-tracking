@@ -1,10 +1,10 @@
 # Publishing a GitHub release tagged vX.Y.Z publishes that version to npm, and nothing else does.
-# The tag must name the version in package.json, CHANGELOG.md must have a dated entry for it, and
-# the tagged commit must be on main. A release marked pre-release goes out under the `next`
-# dist-tag; a full release under `latest`. Started by hand (Actions → Release → Run workflow), it
-# runs the same checks and ends in `npm publish --dry-run` instead, in a job that cannot publish.
-# See CONTRIBUTING.md → Releasing for the steps and the one-time npm setup. npm's trusted publisher
-# names this file, release.yml: keep the name.
+# The tag must name the version in package.json, and the tagged commit must be on main. A release
+# marked pre-release goes out under the `next` dist-tag; a full release under `latest`. Started by
+# hand (Actions → Release → Run workflow), it runs the same checks and ends in
+# `npm publish --dry-run` instead, in a job that cannot publish. See CONTRIBUTING.md → Releasing
+# for the steps and the one-time npm setup. npm's trusted publisher names this file, release.yml:
+# keep the name.
 name: Release
 
 on:
@@ -43,9 +43,15 @@ jobs:
       - name: Publish
         env:
           DIST_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -eu
-          # npm exchanges the job's OIDC token with the registry's trusted publisher.
+          # npm tries the registry's trusted publisher with the job's OIDC token first, and falls
+          # back to NPM_TOKEN, which a package needs for its first publish (npm offers a trusted
+          # publisher only for a package that exists).
+          # shellcheck disable=SC2016 # npm expands the variable when it reads the file
+          echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$RUNNER_TEMP/.npmrc"
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
           npm publish --provenance --access public --tag "$DIST_TAG"
           echo "published capacitor-video-object-tracking@$(node -p "require('./package.json').version") as $DIST_TAG"
 

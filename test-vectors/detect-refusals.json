@@ -1,5 +1,5 @@
 {
-  "about": "Requests to detect() and the code each is refused with (null: accepted). `models` holds the loaded models and their labels. `durationMs` is the video's duration; null when the device cannot read the file as video. The Android and iOS unit tests both run every case.",
+  "about": "Requests to detect() and the code each is refused with (null: accepted). `models` holds the loaded models and their labels. `durationMs` is the video's duration; null when the device cannot read the file as video. `shownSize` is the video's frame as displayed, `[width, height]`; absent or null when not known, which counts as twice as wide as high. The Android and iOS unit tests both run every case.",
   "models": { "m1": ["person", "chair", "dog"] },
   "cases": [
     { "name": "the least a request needs", "durationMs": 10000, "code": null,
@@ -14,6 +14,14 @@
       "options": { "modelId": "m1", "video": "/data/clip.mp4", "timeMs": 0, "minConfidence": 1 } },
     { "name": "a time at the end of the video, within the rounding allowance", "durationMs": 10000, "code": null,
       "options": { "modelId": "m1", "video": "/data/clip.mp4", "timeMs": 10100 } },
+    { "name": "an equirectangular video", "durationMs": 10000, "shownSize": [3840, 1920], "code": null,
+      "options": { "modelId": "m1", "video": "/data/sphere.mp4", "timeMs": 0, "projection": "equirectangular" } },
+    { "name": "an equirectangular video with every option", "durationMs": 10000, "shownSize": [5760, 2880], "code": null,
+      "options": { "modelId": "m1", "video": "/data/sphere.mp4", "timeMs": 0, "projection": "equirectangular", "labels": ["person"], "minConfidence": 0.5, "maxResults": 3 } },
+    { "name": "an equirectangular video whose frame size is not known", "durationMs": 10000, "shownSize": null, "code": null,
+      "options": { "modelId": "m1", "video": "/data/sphere.mp4", "timeMs": 0, "projection": "equirectangular" } },
+    { "name": "a null projection is a flat video", "durationMs": 10000, "code": null,
+      "options": { "modelId": "m1", "video": "/data/clip.mp4", "timeMs": 0, "projection": null } },
 
     { "name": "no model id", "durationMs": 10000, "code": "invalid-options",
       "options": { "video": "/data/clip.mp4", "timeMs": 0 } },
@@ -39,6 +47,8 @@
       "options": { "modelId": "m1", "video": "/data/clip.mp4", "timeMs": 0, "maxResults": 2.5 } },
     { "name": "a cap that is not a number", "durationMs": 10000, "code": "invalid-options",
       "options": { "modelId": "m1", "video": "/data/clip.mp4", "timeMs": 0, "maxResults": "3" } },
+    { "name": "a projection that is not equirectangular", "durationMs": 10000, "code": "invalid-options",
+      "options": { "modelId": "m1", "video": "/data/clip.mp4", "timeMs": 0, "projection": "fisheye" } },
 
     { "name": "an https URL", "durationMs": 10000, "code": "network-url",
       "options": { "modelId": "m1", "video": "https://example.com/clip.mp4", "timeMs": 0 } },
@@ -81,6 +91,11 @@
     { "name": "a time past the end of the video", "durationMs": 10000, "code": "time-outside-video",
       "options": { "modelId": "m1", "video": "/data/clip.mp4", "timeMs": 10101 } },
     { "name": "a time long after the video", "durationMs": 10000, "code": "time-outside-video",
-      "options": { "modelId": "m1", "video": "/data/clip.mp4", "timeMs": 60000 } }
+      "options": { "modelId": "m1", "video": "/data/clip.mp4", "timeMs": 60000 } },
+    { "name": "an equirectangular video at a time past its end is refused for the time first", "durationMs": 10000, "shownSize": [1920, 1080], "code": "time-outside-video",
+      "options": { "modelId": "m1", "video": "/data/sphere.mp4", "timeMs": 60000, "projection": "equirectangular" } },
+
+    { "name": "an equirectangular video that is 16:9", "durationMs": 10000, "shownSize": [1920, 1080], "code": "not-equirectangular",
+      "options": { "modelId": "m1", "video": "/data/sphere.mp4", "timeMs": 0, "projection": "equirectangular" } }
   ]
 }
