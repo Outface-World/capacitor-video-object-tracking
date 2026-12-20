@@ -5,7 +5,9 @@ import { VideoObjectTracking } from 'capacitor-video-object-tracking';
 import { unzipSync } from 'fflate';
 
 import clipUrl from '../assets/clip.mp4?url';
+import sphereUrl from '../assets/sphere.mp4?url';
 import objectUrl from '../../../test-fixtures/object/object.mp4?url';
+import { followView, viewAngle } from './follow.js';
 
 const HINT = 'Pause, then draw a box or tap up to three points, or load a model and detect.';
 /** What a model in the app's bundle is: Core ML on iOS, LiteRT on Android. */
@@ -34,6 +36,10 @@ let found;
 let job;
 /** A box being dragged out, in fractions of the frame. */
 let drag;
+/** Draws the follow view, or undefined where the WebView has no WebGL. */
+const follow = followView($('follow'), video);
+/** Where the follow view faces: the last row with a direction, held until the next. */
+let facing = { yaw: 0, pitch: 0, angle: 90 };
 
 function say(text, failure = false) {
   $('status').textContent = text;
@@ -42,6 +48,15 @@ function say(text, failure = false) {
 
 function mode() {
   return document.querySelector('input[name="mode"]:checked').value;
+}
+
+/** The video is a stitched 360° one, so `track()` and `detect()` are asked for the sphere. */
+function sphere() {
+  return $('sphere').checked;
+}
+
+function projection() {
+  return sphere() ? { projection: 'equirectangular' } : {};
 }
 
 function refused(error) {
@@ -70,16 +85,20 @@ function refresh() {
   $('load').disabled = loading || !usable;
   $('pick-model').disabled = loading || !usable;
   $('cancel').disabled = !busy();
+  $('sphere').disabled = busy();
+  $('follow').hidden = !sphere() || !follow;
   $('play').textContent = video.paused ? 'Play' : 'Pause';
 }
 
 // The video
 
-function show(src, path) {
+function show(src, path, equirectangular = false) {
   release();
   file = path;
   subject = undefined;
   found = undefined;
+  facing = { yaw: 0, pitch: 0, angle: 90 };
+  $('sphere').checked = equirectangular;
   $('player').hidden = false;
   video.src = src;
   video.load();
@@ -146,14 +165,15 @@ async function whileLoading(work) {
   }
 }
 
-for (const [button, url, name] of [
-  ['clip', clipUrl, 'generated-clip.mp4'],
-  ['object', objectUrl, 'object-clip.mp4'],
+for (const [button, url, name, equirectangular] of [
+  ['clip', clipUrl, 'generated-clip.mp4', false],
+  ['sphere-clip', sphereUrl, 'sphere-clip.mp4', true],
+  ['object', objectUrl, 'object-clip.mp4', false],
 ]) {
   $(button).addEventListener('click', async () => {
     try {
       say('Copying the clip…');
-      show(url, await cacheFile(url, name));
+      show(url, await cacheFile(url, name), equirectangular);
     } catch (error) {
       say(`The clip could not be copied: ${error.message}`, true);
     }
@@ -265,6 +285,7 @@ $('detect').addEventListener('click', async () => {
       modelId: model.modelId,
       video: file,
       timeMs: Math.round(video.currentTime * 1000),
+      ...projection(),
     });
     const tookMs = performance.now() - asked;
     found = result;
@@ -277,10 +298,11 @@ $('detect').addEventListener('click', async () => {
   refresh();
 });
 
-/** The detection under a touch: the smallest box that holds it. */
+/** The detection under a touch: the smallest box that holds it. A box may run past the right edge onto the left. */
 function detectionAt(at) {
+  const across = (x, box) => (x >= box.x && x <= box.x + box.width) || (x + 1 >= box.x && x + 1 <= box.x + box.width);
   const holding = (found?.detections ?? []).filter(
-    ({ box }) => at.x >= box.x && at.x <= box.x + box.width && at.y >= box.y && at.y <= box.y + box.height,
+    ({ box }) => across(at.x, box) && at.y >= box.y && at.y <= box.y + box.height,
   );
   return holding.sort((a, b) => a.box.width * a.box.height - b.box.width * b.box.height)[0];
 }
@@ -349,7 +371,7 @@ $('clear').addEventListener('click', () => {
   release();
   refresh();
 });
-for (const input of document.querySelectorAll('input[name="mode"]'))
+for (const input of [...document.querySelectorAll('input[name="mode"]'), $('sphere')])
   input.addEventListener('change', () => {
     if (busy()) return;
     subject = undefined;
@@ -366,7 +388,13 @@ async function startTrack(startTimeMs) {
   release();
   const started = performance.now();
   try {
-    const { jobId } = await VideoObjectTracking.track({ video: file, startTimeMs, stream: true, ...subject });
+    const { jobId } = await VideoObjectTracking.track({
+      video: file,
+      startTimeMs,
+      stream: true,
+      ...projection(),
+      ...subject,
+    });
     job = { id: jobId, run: 0, started, state: 'queued', rows: [] };
     $('progress').value = 0;
     $('state').textContent = 'queued';
@@ -460,10 +488,22 @@ function rowAt(timeMs) {
   return row && row.timeMs <= timeMs + 20 && timeMs - row.timeMs < 100 ? row : undefined;
 }
 
+/** A box across the right edge is drawn in two parts, the rest of it from the left edge. */
 function drawBox(box, colour) {
   pen.strokeStyle = colour;
   pen.lineWidth = 3 * devicePixelRatio;
-  pen.strokeRect(box.x * overlay.width, box.y * overlay.height, box.width * overlay.width, box.height * overlay.height);
+  const top = box.y * overlay.height;
+  const height = box.height * overlay.height;
+  const right = Math.min(1, box.x + box.width);
+  pen.strokeRect(box.x * overlay.width, top, (right - box.x) * overlay.width, height);
+  if (box.x + box.width > 1) pen.strokeRect(0, top, (box.x + box.width - 1) * overlay.width, height);
+}
+
+/** Yaw, pitch and field of view as one line, for a row or a detection on the sphere. */
+function direction({ yaw, pitch, fieldOfView }) {
+  // Rounded first, so a yaw of -0.01 reads 0.0, not -0.0.
+  const deg = (value) => (Math.round(value * 10) / 10 || 0).toFixed(1);
+  return `yaw ${deg(yaw)}°, pitch ${deg(pitch)}°, field of view ${deg(fieldOfView)}°`;
 }
 
 function drawDetection({ box, label, confidence }) {
@@ -472,7 +512,8 @@ function drawDetection({ box, label, confidence }) {
   pen.font = `${14 * devicePixelRatio}px system-ui, sans-serif`;
   const height = 20 * devicePixelRatio;
   const width = pen.measureText(text).width + 8 * devicePixelRatio;
-  const x = box.x * overlay.width;
+  // Kept inside the frame: a box across the right edge has its label at the right.
+  const x = Math.min(box.x * overlay.width, overlay.width - width);
   // Above the box, or inside its top edge when the box touches the top of the frame.
   const y = Math.max(0, box.y * overlay.height - height);
   pen.fillStyle = '#30d5c8';
@@ -500,6 +541,14 @@ function draw() {
   pen.clearRect(0, 0, width, height);
 
   const row = rowAt(video.currentTime * 1000);
+  if (row?.yaw !== undefined) facing = { yaw: row.yaw, pitch: row.pitch, angle: viewAngle(row.fieldOfView) };
+  let line = '';
+  if (row?.yaw !== undefined) line = `Row: ${direction(row)}.`;
+  else if (row?.state === 'lost' && sphere()) line = 'Row: lost. The follow view holds its direction.';
+  else if (!job?.rows.length && found?.detections.some((d) => d.yaw !== undefined))
+    line = found.detections.map((d) => `${d.label}: ${direction(d)}`).join('; ');
+  if ($('direction').textContent !== line) $('direction').textContent = line;
+  if (follow && sphere()) follow(facing);
   if (row?.box) drawBox(row.box, '#ffd60a');
   for (const point of row?.points ?? []) if (point.state !== 'lost') drawPoint(point, '#ffd60a');
   // What was drawn by hand shows until rows cover this frame.
@@ -531,6 +580,6 @@ if (available) {
   $('device').textContent = describe(await VideoObjectTracking.deviceInfo());
 } else {
   usable = false;
-  for (const id of ['pick', 'clip', 'object', 'load', 'pick-model']) $(id).disabled = true;
+  for (const id of ['pick', 'clip', 'sphere-clip', 'object', 'load', 'pick-model']) $(id).disabled = true;
   say('The plugin runs on Android and iOS only.', true);
 }

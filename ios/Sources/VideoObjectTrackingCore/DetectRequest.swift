@@ -11,6 +11,8 @@ public struct DetectRequest {
     public let keep: [Bool]?
     public let minConfidence: Float
     public let maxResults: Int
+    /// The video is equirectangular: `projection: 'equirectangular'`.
+    public let sphere: Bool
 
     public var url: URL { TrackRequest.fileURL(video) }
 
@@ -56,8 +58,10 @@ public struct DetectRequest {
     }
 
     /// `labels`: a loaded model's labels, or nil when no model of the id is loaded. `durationMs`:
-    /// the video's duration, or nil when the device cannot read it as video.
-    public init(_ options: [String: Any], labels: (String) -> [String]?, durationMs: (String) -> Double?) throws {
+    /// the video's duration, or nil when the device cannot read it as video. `shownSize`: its
+    /// frame as displayed, asked only for an equirectangular video.
+    public init(_ options: [String: Any], labels: (String) -> [String]?, durationMs: (String) -> Double?,
+                shownSize: (String) -> (Int, Int)? = { _ in nil }) throws {
         let modelId = try Self.string(options, "modelId")
         let video = try Self.string(options, "video")
         let timeMs = try Self.number(options, "timeMs", required: true) ?? 0
@@ -65,6 +69,7 @@ public struct DetectRequest {
         let minConfidence = try Self.number(options, "minConfidence", required: false)
         let maxResults = try Self.number(options, "maxResults", required: false)
         if let max = maxResults, max != max.rounded() { throw Refusal.invalid("maxResults is not a whole number") }
+        let sphere = try TrackRequest.projection(options)
 
         if let scheme = video.range(of: "://"), scheme.lowerBound > video.startIndex {
             let name = video[..<scheme.lowerBound].lowercased()
@@ -87,6 +92,7 @@ public struct DetectRequest {
         guard timeMs >= 0, timeMs <= duration + TrackRequest.endSlackMs else {
             throw Refusal(code: "time-outside-video", message: "timeMs is not inside the video")
         }
+        if sphere && !TrackRequest.isEquirectangular(shownSize(video)) { throw TrackRequest.notEquirectangular }
 
         self.modelId = modelId
         self.video = video
@@ -94,5 +100,6 @@ public struct DetectRequest {
         self.keep = keep
         self.minConfidence = Float(confidence)
         self.maxResults = maxResults.map { $0 >= Double(Int32.max) ? Int(Int32.max) : Int($0) } ?? YoloxDecoder.defaultMaxResults
+        self.sphere = sphere
     }
 }

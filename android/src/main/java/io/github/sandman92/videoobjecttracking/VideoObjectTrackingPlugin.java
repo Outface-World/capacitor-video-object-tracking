@@ -90,7 +90,11 @@ public class VideoObjectTrackingPlugin extends Plugin {
         work.execute(() -> {
             TrackRequest request;
             try {
-                request = TrackRequest.parse(call.getData(), (video) -> VideoFile.durationMs(context, video));
+                request = TrackRequest.parse(
+                    call.getData(),
+                    (video) -> VideoFile.durationMs(context, video),
+                    (video) -> VideoFile.shownSize(context, video)
+                );
             } catch (TrackRequest.Refusal refusal) {
                 call.reject(refusal.getMessage(), refusal.code);
                 return;
@@ -196,7 +200,8 @@ public class VideoObjectTrackingPlugin extends Plugin {
                 request = DetectRequest.parse(
                     options,
                     (asked) -> model != null && model.id.equals(asked) ? model.description.labels : Models.labels(asked),
-                    (video) -> VideoFile.durationMs(context, video)
+                    (video) -> VideoFile.durationMs(context, video),
+                    (video) -> VideoFile.shownSize(context, video)
                 );
             } catch (Refusal refusal) {
                 call.reject(refusal.getMessage(), refusal.code);

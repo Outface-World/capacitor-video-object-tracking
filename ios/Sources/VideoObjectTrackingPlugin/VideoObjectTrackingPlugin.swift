@@ -95,7 +95,8 @@ public class VideoObjectTrackingPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func track(_ call: CAPPluginCall) {
         let options = options(call)
         do {
-            let request = try TrackRequest(options) { VideoFrames.durationMs(TrackRequest.fileURL($0)) }
+            let request = try TrackRequest(options, durationMs: { VideoFrames.durationMs(TrackRequest.fileURL($0)) },
+                                           shownSize: { VideoFrames.shownSize(TrackRequest.fileURL($0)) })
             call.resolve(["jobId": jobs.add(request)])
         } catch let refusal as Refusal {
             call.reject(refusal.message, refusal.code)
@@ -163,7 +164,8 @@ public class VideoObjectTrackingPlugin: CAPPlugin, CAPBridgedPlugin {
             let options = options(call)
             let held = (options["modelId"] as? String).flatMap(models.get)
             request = try DetectRequest(options, labels: { _ in held?.description.labels },
-                                        durationMs: { VideoFrames.durationMs(TrackRequest.fileURL($0)) })
+                                        durationMs: { VideoFrames.durationMs(TrackRequest.fileURL($0)) },
+                                        shownSize: { VideoFrames.shownSize(TrackRequest.fileURL($0)) })
             model = held
         } catch let refusal as Refusal {
             call.reject(refusal.message, refusal.code)

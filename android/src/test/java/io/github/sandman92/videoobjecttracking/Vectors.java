@@ -20,4 +20,11 @@ final class Vectors {
         for (int i = 0; i < out.length; i++) out[i] = list.getString(i);
         return out;
     }
+
+    /** A case's {@code shownSize}, {@code [width, height]}; null when absent or null. */
+    static int[] shownSize(JSONObject c) throws org.json.JSONException {
+        if (c.isNull("shownSize")) return null;
+        org.json.JSONArray size = c.getJSONArray("shownSize");
+        return new int[] { size.getInt(0), size.getInt(1) };
+    }
 }

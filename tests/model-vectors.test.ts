@@ -16,6 +16,7 @@ const DETECT_REASONS: Exclude<DetectRefusalReason, 'UNAVAILABLE' | 'interrupted'
   'max-results-below-one',
   'unreadable-video',
   'time-outside-video',
+  'not-equirectangular',
 ];
 
 // The reasons decided from the options, the description and the tensors. The rest (`no-file`,

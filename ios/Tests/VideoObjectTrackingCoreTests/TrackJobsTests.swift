@@ -77,8 +77,11 @@ final class TrackJobsTests: XCTestCase {
 
     private let seen = Seen()
     private var clips: [String: () throws -> FrameReader] = [:]
+    /// Whether each run opened its video as equirectangular, in order.
+    private var openedAsSphere: [Bool] = []
     private lazy var jobs = TrackJobs(events: seen.events) { [unowned self] request in
-        try XCTUnwrap(self.clips[request.video], "no clip named \(request.video)")()
+        self.openedAsSphere.append(request.sphere)
+        return try XCTUnwrap(self.clips[request.video], "no clip named \(request.video)")()
     }
 
     private func request(_ video: String, stream: Bool = false, startTimeMs: Double = 1000) throws -> TrackRequest {
@@ -89,9 +92,10 @@ final class TrackJobsTests: XCTestCase {
         jobs.job(id)["state"] as? String ?? ""
     }
 
-    private func wait(_ id: String, toBe state: String, file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(20)
-        while self.state(id) != state && Date() < deadline { usleep(2_000) }
+    private func wait(_ id: String, toBe state: String, within seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = Date().addingTimeInterval(seconds)
+        // A job that has ended stays as it ended, so waiting longer cannot bring the state wanted.
+        while self.state(id) != state && !["done", "failed", "cancelled"].contains(self.state(id)) && Date() < deadline { usleep(2_000) }
         XCTAssertEqual(self.state(id), state, file: file, line: line)
     }
 
@@ -308,5 +312,76 @@ final class TrackJobsTests: XCTestCase {
         let path = try XCTUnwrap(jobs.job(id)["path"] as? [String: Any])
         XCTAssertEqual((path["rows"] as? [[String: Any]])?.compactMap { $0["timeMs"] as? Double }, rows.map { Double($0.timeUs) / 1000 })
         XCTAssertEqual(rows.count, 60)
+    }
+
+    /// A video read through the decoder, whose reader waits at its `holdAt`th frame until `release()`.
+    private final class HeldVideo: FrameReader {
+        private let video: FrameReader
+        private let holdAt: Int
+        private let gate = DispatchSemaphore(value: 0)
+        private let reached = DispatchSemaphore(value: 0)
+        private var handed = 0
+
+        init(_ video: FrameReader, holdAt: Int) {
+            self.video = video
+            self.holdAt = holdAt
+        }
+
+        var durationUs: Int64 { video.durationUs }
+        var width: Int { video.width }
+        var height: Int { video.height }
+
+        func read(fromUs: Int64, toUs: Int64, minGapUs: Int64, _ body: (LumaFrame) throws -> Bool) throws {
+            try video.read(fromUs: fromUs, toUs: toUs, minGapUs: minGapUs) { frame in
+                handed += 1
+                if handed == holdAt {
+                    reached.signal()
+                    gate.wait()
+                }
+                return try body(frame)
+            }
+        }
+
+        func waitUntilHeld() {
+            XCTAssertEqual(reached.wait(timeout: .now() + 20), .success, "the track never got to the held frame")
+        }
+
+        func release() {
+            gate.signal()
+        }
+    }
+
+    func testAnEquirectangularTrackStoppedByTheBackgroundKeepsItsProjection() throws {
+        let root = try ModelRunTests.root()
+        let url = root.appendingPathComponent("test-fixtures/sphere/edge.mp4")
+        let truth = try XCTUnwrap(try JSONSerialization.jsonObject(
+            with: Data(contentsOf: root.appendingPathComponent("test-fixtures/sphere/edge.json"))) as? [String: Any])
+        let box = try XCTUnwrap((truth["frames"] as? [[String: Any]])?.first?["box"])
+        var opened = 0
+        var held: HeldVideo?
+        clips[url.path] = {
+            opened += 1
+            let video = try VideoFrames(url: url, shortSide: VideoFrames.sphereShortSide)
+            guard opened == 1 else { return video }
+            held = HeldVideo(video, holdAt: 10)
+            return held!
+        }
+        let request = try TrackRequest(["video": url.path, "startTimeMs": 0, "projection": "equirectangular", "box": box],
+                                       durationMs: { VideoFrames.durationMs(TrackRequest.fileURL($0)) },
+                                       shownSize: { VideoFrames.shownSize(TrackRequest.fileURL($0)) })
+        let id = jobs.add(request)
+        let deadline = Date().addingTimeInterval(20)
+        while held == nil && Date() < deadline { usleep(2_000) }
+        try XCTUnwrap(held).waitUntilHeld()
+        jobs.setBackground(true)
+        held?.release()
+        settle(id, until: ["queued", "running", "queued"])
+        jobs.setBackground(false)
+        // A hosted CI runner has no GPU and reads the 360° frames several times slower than a Mac.
+        wait(id, toBe: "done", within: 300)
+        XCTAssertEqual(openedAsSphere, [true, true], "both runs read the video as equirectangular")
+        let rows = try XCTUnwrap((jobs.job(id)["path"] as? [String: Any])?["rows"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 91)
+        XCTAssertTrue(rows.allSatisfy { $0["yaw"] is Double && $0["fieldOfView"] is Double }, "every row of the second run is on the sphere")
     }
 }

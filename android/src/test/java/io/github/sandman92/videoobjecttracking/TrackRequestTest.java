@@ -22,9 +22,9 @@ public class TrackRequestTest {
         return new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
     }
 
-    private static String codeOf(JSONObject options, Double durationMs) {
+    private static String codeOf(JSONObject options, Double durationMs, int[] shown) {
         try {
-            TrackRequest.parse(options, (video) -> durationMs);
+            TrackRequest.parse(options, (video) -> durationMs, (video) -> shown);
             return null;
         } catch (TrackRequest.Refusal refusal) {
             assertFalse("a refusal says why", refusal.getMessage().isEmpty());
@@ -40,7 +40,7 @@ public class TrackRequestTest {
             JSONObject c = cases.getJSONObject(i);
             Double duration = c.isNull("durationMs") ? null : c.getDouble("durationMs");
             String expected = c.isNull("code") ? null : c.getString("code");
-            assertEquals(c.getString("name"), expected, codeOf(c.getJSONObject("options"), duration));
+            assertEquals(c.getString("name"), expected, codeOf(c.getJSONObject("options"), duration, Vectors.shownSize(c)));
         }
     }
 

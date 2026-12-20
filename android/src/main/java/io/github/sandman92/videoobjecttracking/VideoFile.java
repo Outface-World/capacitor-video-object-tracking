@@ -55,6 +55,31 @@ final class VideoFile {
     }
 
     /**
+     * The video's frame as displayed, {@code [width, height]} after its rotation, or null if the
+     * device can't open it. Reads the container's header only.
+     */
+    static int[] shownSize(Context context, String video) {
+        MediaExtractor extractor = new MediaExtractor();
+        try {
+            open(context, video, extractor);
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                MediaFormat format = extractor.getTrackFormat(i);
+                String mime = format.getString(MediaFormat.KEY_MIME);
+                if (mime == null || !mime.startsWith("video/")) continue;
+                int width = format.getInteger(MediaFormat.KEY_WIDTH);
+                int height = format.getInteger(MediaFormat.KEY_HEIGHT);
+                int rotation = format.containsKey(MediaFormat.KEY_ROTATION) ? format.getInteger(MediaFormat.KEY_ROTATION) : 0;
+                return Math.floorMod(rotation, 180) == 90 ? new int[] { height, width } : new int[] { width, height };
+            }
+            return null;
+        } catch (Exception unreadable) {
+            return null;
+        } finally {
+            extractor.release();
+        }
+    }
+
+    /**
      * Keep the app's read access to a content URI past the end of its process, where the URI
      * offers that. False when it does not, or when the app keeps the access already: that
      * access is the app's own and is not the plugin's to give up.

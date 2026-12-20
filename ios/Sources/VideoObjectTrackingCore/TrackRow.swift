@@ -13,6 +13,10 @@ public struct TrackRow: Equatable {
     public let tracked: [Bool]
     /// 0–1; 0 when nothing is tracked.
     public let confidence: Float
+    /// For an equirectangular track, `[yaw, pitch, fieldOfView]` in degrees: the direction of the
+    /// subject's centre and the angle across the circle round it that holds the subject. Nil for a
+    /// flat track and on a `lost` row.
+    public let sphere: [Double]?
 
     init(_ tracker: SubjectTracker, timeUs: Int64) {
         self.timeUs = timeUs
@@ -20,6 +24,17 @@ public struct TrackRow: Equatable {
         values = tracker.values
         tracked = tracker.tracked
         confidence = tracker.anyAlive ? tracker.confidence : 0
+        sphere = nil
+    }
+
+    /// A row of an equirectangular track, `values` normalised to the equirectangular frame.
+    init(timeUs: Int64, isBox: Bool, values: [Float], tracked: [Bool], confidence: Float, sphere: [Double]?) {
+        self.timeUs = timeUs
+        self.isBox = isBox
+        self.values = values
+        self.tracked = tracked
+        self.confidence = confidence
+        self.sphere = sphere
     }
 
     public var anyTracked: Bool { tracked.contains(true) }
@@ -30,8 +45,12 @@ public struct TrackRow: Equatable {
     }
 
     private static func rounded(_ value: Float, digits: Int) -> Double {
+        rounded(Double(value), digits: digits)
+    }
+
+    static func rounded(_ value: Double, digits: Int) -> Double {
         let scale = pow(10, Double(digits))
-        return (Double(value) * scale).rounded() / scale
+        return (value * scale).rounded() / scale
     }
 
     /// The row as the `TrackRow` of the plugin's API: positions to a 100,000th of the frame.
@@ -53,6 +72,12 @@ public struct TrackRow: Equatable {
                 guard tracked[i] else { return ["state": "lost"] }
                 return ["state": "tracked", "x": Self.rounded(values[2 * i], digits: 5), "y": Self.rounded(values[2 * i + 1], digits: 5)]
             }
+        }
+        if anyTracked, let sphere = sphere {
+            // Directions and angles to a 1,000th of a degree.
+            row["yaw"] = Self.rounded(sphere[0], digits: 3)
+            row["pitch"] = Self.rounded(sphere[1], digits: 3)
+            row["fieldOfView"] = Self.rounded(sphere[2], digits: 3)
         }
         return row
     }

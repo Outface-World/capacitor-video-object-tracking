@@ -14,6 +14,7 @@ const NATIVE_REASONS: Exclude<TrackRefusalReason, 'UNAVAILABLE'>[] = [
   'empty-range',
   'start-outside-range',
   'range-outside-video',
+  'not-equirectangular',
 ];
 
 describe('the refusal cases the native tests share', () => {

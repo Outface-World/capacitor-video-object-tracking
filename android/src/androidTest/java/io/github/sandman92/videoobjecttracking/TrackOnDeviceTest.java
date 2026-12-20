@@ -940,6 +940,52 @@ public class TrackOnDeviceTest {
         assertEquals(Arrays.asList("queued", "running", "done"), statesOf(byUri));
     }
 
+    /** {@code edge.mp4} of {@code test-fixtures/sphere}, from the test APK's assets, and its truth. */
+    private static File edgeClip() throws Exception {
+        File file = new File(context().getFilesDir(), "track-test/edge.mp4");
+        try (
+            InputStream in = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("edge.mp4");
+            OutputStream out = new FileOutputStream(file)
+        ) {
+            byte[] chunk = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(chunk)) > 0) out.write(chunk, 0, n);
+        }
+        return file;
+    }
+
+    @Test
+    public void anEquirectangularJobKeepsItsProjectionInThisProcessAndOnceItsProcessEnded() throws Exception {
+        File edge = edgeClip();
+        // The card across the left and right edges on frame 45.
+        JSONObject options = new JSONObject()
+            .put("video", edge.getPath())
+            .put("startTimeMs", 1500)
+            .put("projection", "equirectangular")
+            .put("box", new JSONObject().put("x", 0.95).put("y", 0.4).put("width", 0.1).put("height", 0.2));
+        for (String process : new String[] { TrackEvents.PROCESS, EARLIER_PROCESS }) {
+            String id = jobs.add(
+                TrackRequest.parse(
+                    options,
+                    (video) -> VideoFile.durationMs(context(), video),
+                    (video) -> VideoFile.shownSize(context(), video)
+                ),
+                process
+            );
+            asked.add(id);
+            waitFor(id, "done");
+            JSONArray rows = jobs.job(id).getJSONObject("path").getJSONArray("rows");
+            assertEquals(process, 91, rows.length());
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.getJSONObject(i);
+                assertEquals(process + " row " + i, "tracked", row.getString("state"));
+                assertTrue(process + " row " + i + ": " + row, row.has("yaw") && row.has("pitch") && row.has("fieldOfView"));
+            }
+            JSONObject across = rows.getJSONObject(45).getJSONObject("box");
+            assertTrue(process + ": " + across, across.getDouble("x") + across.getDouble("width") > 1);
+        }
+    }
+
     @Test
     public void aProviderSlowToOpenHoldsUpNoCall() throws Exception {
         // The provider keeps the worker's question about its access waiting, then refuses.

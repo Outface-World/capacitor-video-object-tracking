@@ -64,6 +64,8 @@ final class TrackRun {
     private final FrameReader.Opener source;
     private final float[] coords;
     private final boolean isBox;
+    /** The video is equirectangular: the subject is followed over its sphere. */
+    private final boolean sphere;
     private final long seedUs;
     private final long requestedStartUs;
     private final long requestedEndUs;
@@ -86,9 +88,24 @@ final class TrackRun {
      * three points, normalised to the frame as shown. {@code seedUs}: the start time.
      */
     TrackRun(FrameReader.Opener source, float[] coords, boolean isBox, long seedUs, long startUs, long endUs, long bufferBytes) {
+        this(source, coords, isBox, false, seedUs, startUs, endUs, bufferBytes);
+    }
+
+    /** {@code sphere}: the video is equirectangular, and {@code coords} are fractions of its frame. */
+    TrackRun(
+        FrameReader.Opener source,
+        float[] coords,
+        boolean isBox,
+        boolean sphere,
+        long seedUs,
+        long startUs,
+        long endUs,
+        long bufferBytes
+    ) {
         this.source = source;
         this.coords = coords;
         this.isBox = isBox;
+        this.sphere = sphere;
         this.seedUs = seedUs;
         this.requestedStartUs = startUs;
         this.requestedEndUs = endUs;
@@ -110,19 +127,18 @@ final class TrackRun {
 
         LumaFrame seedFrame = seedFrame(frames);
         if (listener.stopped()) throw new Stopped();
-        OpticalFlow.Pyramid seed = new OpticalFlow.Pyramid(seedFrame);
-        SubjectTracker fwd = followable(seed);
+        Follower fwd = followable(seedFrame);
         TrackPath path = new TrackPath(seedPts);
         double total = Math.max(1, seedPts - startUs + (endUs - seedPts));
 
         // Forwards, streamed, thinned from the start frame.
         long began = System.currentTimeMillis();
         Batcher forward = new Batcher(true, path, listener);
-        forward.add(TrackRow.of(fwd, seedPts, width, height));
+        forward.add(fwd.row(seedPts));
         if (endUs >= seedPts + MIN_GAP_US) {
             frames.decode(seedPts + MIN_GAP_US, endUs, MIN_GAP_US, (frame) -> {
-                boolean on = fwd.step(new OpticalFlow.Pyramid(frame));
-                forward.add(TrackRow.of(fwd, frame.timeUs, width, height));
+                boolean on = fwd.step(frame);
+                forward.add(fwd.row(frame.timeUs));
                 listener.progress((frame.timeUs - seedPts) / total);
                 return on && !listener.stopped();
             });
@@ -136,7 +152,7 @@ final class TrackRun {
         // Backwards, a piece at a time, each walked in reverse. Samples are
         // counted from the start frame: each at least MIN_GAP_US before the last.
         long backBegan = System.currentTimeMillis();
-        SubjectTracker back = makeTracker(seed);
+        Follower back = follower(seedFrame);
         Batcher backward = new Batcher(false, path, listener);
         long frameBytes = Math.max(1, (long) width * height);
         int fits = (int) Math.max(2, Math.min(Integer.MAX_VALUE, bufferBytes / frameBytes));
@@ -163,8 +179,8 @@ final class TrackRun {
                 LumaFrame frame = before.get(i);
                 if (kept - frame.timeUs < MIN_GAP_US) continue;
                 kept = frame.timeUs;
-                following = back.step(new OpticalFlow.Pyramid(frame));
-                backward.add(TrackRow.of(back, frame.timeUs, width, height));
+                following = back.step(frame);
+                backward.add(back.row(frame.timeUs));
                 listener.progress(forwardShare + (seedPts - frame.timeUs) / total);
                 if (listener.stopped()) throw new Stopped();
             }
@@ -219,7 +235,7 @@ final class TrackRun {
     /** The same, from frames already open. */
     void check(FrameReader frames) throws Failure, IOException, InterruptedException {
         range(frames);
-        followable(new OpticalFlow.Pyramid(seedFrame(frames)));
+        followable(seedFrame(frames));
     }
 
     private void range(FrameReader frames) {
@@ -259,8 +275,8 @@ final class TrackRun {
     }
 
     /** A tracker on the start frame, if there is anything there to follow. */
-    private SubjectTracker followable(OpticalFlow.Pyramid seed) throws Failure {
-        SubjectTracker tracker = makeTracker(seed);
+    private Follower followable(LumaFrame seed) throws Failure {
+        Follower tracker = follower(seed);
         int nothing = tracker.nothingToFollow();
         if (nothing == SubjectTracker.FOLLOWABLE) return tracker;
         if (nothing == SubjectTracker.THE_BOX) {
@@ -290,17 +306,8 @@ final class TrackRun {
         return !full[0];
     }
 
-    /** From normalised coordinates to pixels at the tracking size. */
-    private SubjectTracker makeTracker(OpticalFlow.Pyramid seed) {
-        if (isBox) {
-            // Pixel centres sit half a pixel in from the edges normalised coordinates count from.
-            return SubjectTracker.forBox(seed, coords[0] * width - 0.5f, coords[1] * height - 0.5f, coords[2] * width, coords[3] * height);
-        }
-        float[] points = new float[coords.length];
-        for (int i = 0; i < coords.length / 2; i++) {
-            points[2 * i] = coords[2 * i] * width - 0.5f;
-            points[2 * i + 1] = coords[2 * i + 1] * height - 0.5f;
-        }
-        return SubjectTracker.forPoints(seed, points);
+    /** A tracker on the start frame {@code seed}, for one side of the track. */
+    private Follower follower(LumaFrame seed) {
+        return sphere ? new SphereFollower(seed, coords, isBox) : new Follower.Flat(seed, coords, isBox);
     }
 }

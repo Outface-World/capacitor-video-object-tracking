@@ -187,6 +187,46 @@ final class ModelRunTests: XCTestCase {
                        "unsupported-output-type")
     }
 
+    func testTheTestModelFindsTheChairOnceAllOverTheSphereWithAndWithoutALabelFilter() throws {
+        _ = try model("yolox_nano.mlpackage", how: "npm run models:fetch")
+        let loaded = try load(["path": "models/ios/yolox_nano.mlpackage"])
+        let root = try Self.root()
+        for filtered in [true, false] {
+            // At the horizon, across the edges, at 60° above and below, overhead and underfoot.
+            for (clip, frame) in [("edge", 0), ("edge", 45), ("above", 45), ("below", 45), ("overhead", 45), ("underfoot", 45)] {
+                let data = try Data(contentsOf: root.appendingPathComponent("test-fixtures/sphere/\(clip).json"))
+                let truth = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+                let frames = try XCTUnwrap(truth["frames"] as? [[String: Any]])
+                let want = frames[frame]
+                try foundOnce(loaded, root.appendingPathComponent("test-fixtures/sphere/\(clip).mp4"),
+                              timeMs: try XCTUnwrap(want["timeMs"] as? Double),
+                              want: Sphere.direction(yaw: try XCTUnwrap(want["yaw"] as? Double), pitch: try XCTUnwrap(want["pitch"] as? Double)),
+                              filtered: filtered)
+            }
+            // The example app's clip with the card at 45° above, which two views see.
+            try foundOnce(loaded, root.appendingPathComponent("example-app/src/assets/sphere.mp4"), timeMs: 1500,
+                          want: Sphere.direction(yaw: 0, pitch: 45), filtered: filtered)
+        }
+    }
+
+    /// `detect()` at `timeMs` of `video` finds one subject, within 3° of `want`, with or without a chair filter.
+    private func foundOnce(_ loaded: Models.Loaded, _ video: URL, timeMs: Double, want: Direction, filtered: Bool) throws {
+        var options: [String: Any] = ["modelId": loaded.id, "video": video.path, "timeMs": timeMs, "projection": "equirectangular"]
+        if filtered { options["labels"] = ["chair"] }
+        let request = try DetectRequest(options, labels: { _ in loaded.description.labels }, durationMs: { _ in 12_000 },
+                                        shownSize: { VideoFrames.shownSize(TrackRequest.fileURL($0)) })
+        let began = Date()
+        let result = try models.detect(loaded, request)
+        let found = try XCTUnwrap(result["detections"] as? [[String: Any]])
+        let at = "\(video.lastPathComponent) at \(timeMs) ms\(filtered ? ", chairs" : ", any label")"
+        print("ModelRunTests \(at) in \(Date().timeIntervalSince(began) * 1000) ms: \(found)")
+        XCTAssertEqual(found.count, 1, "\(at): \(found)")
+        guard let first = found.first else { return }
+        let off = Sphere.angle(want, Sphere.direction(yaw: try XCTUnwrap(first["yaw"] as? Double), pitch: try XCTUnwrap(first["pitch"] as? Double)))
+        print("ModelRunTests \(at): \(off)° off")
+        XCTAssertLessThanOrEqual(off, SphereTests.directionBound, at)
+    }
+
     func testTheTestModelFindsTheChairInBothClips() throws {
         _ = try model("yolox_nano.mlpackage", how: "npm run models:fetch")
         let loaded = try load(["path": "models/ios/yolox_nano.mlpackage"])

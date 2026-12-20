@@ -261,6 +261,110 @@ its output.
 `test-vectors/yolox.json` holds made-up outputs with the detections each must give, and
 `test-vectors/detect-refusals.json` the refused calls. Both platforms run both.
 
+## 360° video
+
+With `projection: 'equirectangular'` a frame is the whole sphere round the camera: yaw runs across
+it from -180° at the left edge to 180° at the right, and pitch down it from 90° at the top to -90°
+at the bottom. `Sphere` holds the geometry on both platforms. A direction is a unit vector, x to
+the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centres.
+
+- **Why views.** The flat tracker and a detector trained on flat photographs both expect a
+  picture in which straight lines are straight and a subject keeps its shape as it moves. The
+  equirectangular frame stretches a subject sideways towards the poles, cuts it in two at the left
+  and right edges and spreads the point overhead across the whole top row. A flat view cut from
+  the sphere, a perspective camera at its centre pointed at a direction (`Sphere.View`), has none
+  of that. `View.render` draws a view's brightness from the frame bilinearly; `Letterbox.fillView`
+  draws a model's input in colour, averaging up to 4 × 4 samples per input pixel.
+- **Frames.** An equirectangular track reads frames at 720 pixels high (`SPHERE_SHORT_SIDE`,
+  `sphereShortSide`), so a view's pixel is about as fine as the frame's. `detect()` reads the frame
+  at up to 1024 pixels high on iOS and at its own size on Android.
+- **Following (`SphereFollower`).** The tracker runs on a 480 × 480 view pointed at the subject,
+  twice as wide as the subject as an angle, at most 120°, and never so narrow that its middle
+  samples the frame finer than the frame's own rows (`viewDeg`): about 93° on a frame 720 high.
+  A narrower view enlarges the frame, which smooths a point's patch until it has no texture to
+  follow. Once the subject's centre is more than 60 px from the view's middle, the view turns to
+  point at it, and the tracker's points and box are carried into the new view
+  (`SubjectTracker.move`) and the view drawn again from the same frame. A point the new view
+  cannot place, more than 90° from its middle, is lost; one the start view cannot place has
+  nothing to follow. Within 75° of the horizon the view turns upright, its top towards the point
+  overhead, so a subject standing upright stays upright in it. Nearer the poles it turns the
+  shortest way, since "upright" turns half a circle as the subject passes over the pole. A subject
+  is followed across the edges and over the poles with no special case: the view never sees either.
+- **The box turns with the view.** The tracker's box stays square to the view, so where the view
+  is not upright at the box, the box is the box round the one drawn, turned by how far the view is
+  turned from upright there (`uprightRoll`, `SubjectBox.turn`). It is worked out on every turn of
+  the view, and on every frame while the view turns the shortest way, always from the drawn size,
+  so it never grows step by step. A tall box round a standing subject stays tall after the view
+  turns upright again on its way down from near a pole.
+- **The start box.** A box drawn on the frame is carried into the view as the box round its middle
+  (the box's own middle, yaw and pitch halfway across) with the same spread as its area seen in
+  the view (`Sphere.region`, `Sphere.viewBox`). The box round its outline would be mostly
+  background near a pole, where a box of the frame covers far more than its subject. A box as wide
+  as the frame has no middle yaw: its middle is the mean of its area, the pole for a box that
+  reaches the top or the bottom. In the view, the tracker follows the subject's own points and not
+  the picture across the whole box (`SubjectTracker.forBoxAroundSubject`), since the box may hold
+  some background.
+- **Rows.** A row's box is the box of the frame round the tracked box's outline (`Sphere.frameBox`):
+  across the edges it starts before 1 and runs past it, and over a pole it is the frame's width
+  and reaches the top or the bottom. Its `yaw` and `pitch` are the direction of the box's centre,
+  or the mean of the points still followed. Its `fieldOfView` is the smallest circle round that
+  direction that holds the whole box, through its farthest corner, or every point still followed,
+  with no margin. The tracker carries the start box at its size, so the subject's own corners can
+  lie a little outside it: up to 0.42° on the unit tests' generated paths, which allow 1°.
+- **Detecting (`SphereDetect`).** The model runs on fourteen square views 110° across: six round
+  the horizon every 60°, and four at 60° above and four at 60° below, every 90°. Each is upright,
+  so a subject standing upright at 60° above or below is upright and whole in one, and the point
+  overhead and underfoot is 30° from the middle of four. A detection's direction is the middle of
+  its box seen straight on (`Sphere.middle`): far from a view's axis the view stretches the far
+  side of a subject, and the middle of its box lies off the subject's.
+- **Merging.** Views overlap, so a subject is seen more than once, whole or cut by a view's edge
+  (a box within 2 px of it), and the model can name it a chair from one angle and a bench from
+  another. The decoder has already settled each pair of boxes in one view, in that view's pixels:
+  one subject past an intersection over union of 0.7, or 0.45 for one label. Every pair from one
+  view that reaches the merge is two subjects, and nothing joins them. Boxes from two views are
+  compared in a view pointed between them, where they are alike when more of the smaller lies
+  inside the larger than 0.7, or 0.4 where a view's edge cuts one (a piece's box near a view's edge
+  holds background, so it may be the larger), and the smaller is more than a tenth of the larger.
+  Detections are taken whole ones first, then nearest their view's middle, in two stages. First
+  each joins the group it overlaps best of its own label from another view: past 0.45, or the same
+  share inside with no size floor, since a view far from its axis turns and stretches a subject.
+  Then two groups join, the best pair first, where no view holds a member of each and a pair from
+  two views overlaps past 0.45 or is alike, whatever the labels. A bag on a person, a rider on a
+  horse or a child before an adult is seen by one view as two, so stays two. The tenth is a floor
+  across labels only: a box of another label under a tenth of a box's size is never the same
+  subject, while two boxes of one label join on the share inside whatever their sizes. Each group
+  stands as its first, whole and nearest its view's middle, with the label and confidence of its
+  most confident. Then the most confident first, and `maxResults` of them. A `labels` filter drops
+  other labels before the merge. Where no view returns two subjects as two, because each is seen by
+  a different view or every view that sees both returns one, the merge cannot tell them from one
+  subject seen twice, and joins them: two overlapping by half, and one inside another where both
+  have one label or the inner is more than a tenth of the outer's size.
+- **The merge's cost.** The merge checks every pair from two views against two cheap bounds, and
+  compares in full and queues only the pairs that pass them, so it never rescans every two groups
+  after a join. A box's reach is the largest angle from its centre to its outline. In the view
+  pointed between two boxes θ apart, a box whose centre is θ/2 from the middle and whose reach is
+  r lies from tan(θ/2 − r) to tan(θ/2 + r) along the line through its centre, and within
+  sin r / cos(θ/2 + r) of that line, while θ/2 + r is under 80°. Two such regions whose middles lie
+  √2 times the sum of their half-diagonals apart hold boxes that do not overlap. Otherwise the box
+  round each outline is the box round its four corners, since the rest of the outline lies on the
+  straight edges between them, which a view shows straight: a corner behind the view leaves the
+  pair apart, as the full comparison does, and the corners' boxes bound the overlap, the
+  intersection over union and the share inside from above, so a pair that cannot pass them is left
+  out. The best pair between each two groups is kept in a queue as groups join, the best first and
+  the earliest groups on a tie, so the merge returns what a scan of every two groups after each
+  join returns. `SphereMergeTest` (JUnit) and `SphereMergeTests` (XCTest) compare the two on random
+  subjects and boxes.
+- **Refusals.** A video whose frame as displayed is not twice as wide as high, within 1 %, is
+  refused as `not-equirectangular` before a frame is decoded. Nothing checks that it is stitched.
+
+`test-vectors/sphere.json` holds directions, frame positions, boxes as regions and views, which both
+platforms check. `SphereTrackTest`, `SphereTest` and `SphereDetectTest` (JUnit, generated frames and
+a stand-in model), and `SphereTests` and `SphereDetectTests` (XCTest, the clips, a generated path
+near the point overhead in `SphereScene.swift`, and the same stand-in model) hold the rest. Each merge
+test is named by the case it holds, and a sweep runs one subject seen twice, a piece and its whole
+named differently, a bag inside a person and a rider on a horse with the card's centre at every 5°
+of yaw from 0° to 180° and of pitch from -85° to 85°.
+
 ## Requests
 
 `TrackRequest` checks a `track()` call's options on each platform, in the order
@@ -283,3 +387,11 @@ it is within 0.7 %. With no checkpoint, `npm run models:check` makes a
 stand-in with YOLOX's tensors and no training, which finds bright patches: the tests check that
 its detections lie on the cut-out and are the same in both clips, which tests the loading, the
 fit, the turn and the decoding without a trained model.
+
+The 360° tests use `test-fixtures/sphere/`: the same chair on a card 30° high, drawn as a camera at
+the sphere's centre sees it, moving across the left and right edges, along 60° above and below the
+horizon, and over the points overhead and underfoot, each clip with the card's true direction, size
+and box in every frame. A box drawn on frame 0, 45 or 90 is followed through the whole clip with
+every row within 3° of the card (`SphereOnDeviceTest`, `SphereTests`), and the test model finds the
+chair once on each path, also within 3°. On the Android emulator and on a Mac the rows are within
+2.1° and the detections within 2.3°.
