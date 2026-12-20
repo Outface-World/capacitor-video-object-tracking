@@ -150,8 +150,11 @@ unless they are given a clip.
 2. Merge to `main`.
 3. Publish a GitHub release tagged `vX.Y.Z` on that commit, its notes made with **Generate release
    notes**. The release notes are the record of what changed. `release.yml` checks the tag and the
-   version, runs the lint, the three unit suites and the iOS build, and runs `npm publish`. A release marked pre-release is published under the `next` dist-tag.
-4. Running `Release` by hand does the same checks and ends in `npm publish --dry-run`.
+   version, runs ESLint and Prettier (not SwiftLint, which CI runs on every pull request), the
+   three unit suites and the iOS build, and runs `npm publish`. A release marked pre-release is
+   published under the `next` dist-tag.
+4. Running `Release` by hand does the same checks but the tag check, and ends in
+   `npm publish --dry-run`.
 
 One-time npm setup: the package's trusted publisher on npmjs.com names this repository and
 `release.yml`. npm offers a trusted publisher only once the package exists, so the first publish
