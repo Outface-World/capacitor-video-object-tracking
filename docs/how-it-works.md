@@ -146,13 +146,26 @@ find-again off for the rest of the job. Both platforms use the same constants.
   at least `MIN_WEIGHT` (0.1), so it follows slow changes of light without forgetting the start.
 - **The threshold** (`DEFAULT_THRESHOLD`, 0.7) was set from the cover clips (below): the subject's
   looks after the cover scored 0.917 and above, the other chair's 0.262 and below.
+- **On the sphere.** `FindAgain.wraps` is set for an equirectangular track. Box sums
+  (`iou`, `onBox`) also try the box a turn either way round, and `Appearance.of` takes the samples
+  of a box past the right edge from the left. The detector (`Models.detector(model, sphere)`) runs
+  on `SphereDetect.near` for a check, one view pointed at the followed box's middle and twice its
+  size (`NEAR_MIN_DEG` 40° to `VIEW_DEG` 110°), and on all of `SphereDetect.VIEWS`, merged as for
+  `detect()`, for the search. A subject in the middle of a 110° view is drawn at its smallest: on
+  the sphere cover clip, before the panel reaches the chair, the test model's confidence in it
+  there was 0.31 to 0.79 and in a 70° view, twice its size, 0.75 to 0.86. Checks at 110° lost the
+  chair in plain view.
+  The box the tracker is seeded with on a find is the detection's; the `recovered` row is the new
+  `SphereFollower`'s first row, so it carries the direction and field of view.
 - **Off.** `no-detection-under-box`, `model-unavailable` (Android: the model could not be loaded
   again in a new process) and `detector-failed` (a run threw). A stopped track is not a failure.
   Off is recorded with the job, so a run of the job that starts again stays off.
 
 `FindAgainTest` and `FindAgainTests` drive `TrackSide` with scripted detections over `CoverScene`,
-a generated scene with a subject that passes behind a cover. The model tests track the cover clips
-with the test model.
+a generated scene with a subject that passes behind a cover. `SphereFindAgainTest` and
+`SphereFindAgainTests` do the same over `SphereScene`'s cover path, where the card comes out from
+behind the cover across the left and right edge. The model tests track the cover clips with the
+test model.
 
 ## Jobs on Android
 

@@ -211,7 +211,8 @@ export interface TrackOptions {
   /**
    * Find the subject again with a loaded model after it is lost: the path carries on from where
    * the detector finds it, marked `recovered`. A box or a detection only; refused with points.
-   * Without it, each side ends where the subject is lost.
+   * Without it, each side ends where the subject is lost. On an equirectangular video a
+   * `recovered` row carries `yaw`, `pitch` and `fieldOfView` like any other.
    *
    * @since 0.0.2
    */
