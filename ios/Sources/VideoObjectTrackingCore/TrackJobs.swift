@@ -51,7 +51,7 @@ public final class TrackJobs {
     /// Queue a track. Returns its job id. `model`: the model of `request.findAgainModelId`, which
     /// the job holds until it ends.
     public func add(_ request: TrackRequest, model: Models.Loaded? = nil) -> String {
-        add(request, detector: model.map(Models.detector))
+        add(request, detector: model.map { Models.detector($0, sphere: request.sphere) })
     }
 
     /// Queue a track that finds its subject again with `detector`.

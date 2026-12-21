@@ -12,7 +12,9 @@ enum Appearance {
     /// The look of what is inside `box` (`[x, y, width, height]`, fractions of the frame): one
     /// histogram for each half, `bins` values each, each half summing to 1, or to 0 where the half
     /// holds no sample.
-    static func of(_ frame: LumaFrame, _ box: [Float]) -> [Float] {
+    /// `wraps`: on an equirectangular frame, where a box that runs on past the right edge takes the
+    /// rest of its samples from the left.
+    static func of(_ frame: LumaFrame, _ box: [Float], wraps: Bool = false) -> [Float] {
         var look = [Float](repeating: 0, count: 2 * bins)
         let w = frame.width
         let h = frame.height
@@ -25,7 +27,8 @@ enum Appearance {
         let ry = box[3] / 2
         guard rx > 0, ry > 0 else { return look }
         let k0 = max(0, Int((box[0] * Float(w) / 2).rounded(.down)))
-        let k1 = min(cw - 1, Int(((box[0] + box[2]) * Float(w) / 2).rounded(.up)))
+        let reach = Int(((box[0] + box[2]) * Float(w) / 2).rounded(.up))
+        let k1 = wraps ? min(k0 + cw - 1, reach) : min(cw - 1, reach)
         let j0 = max(0, Int((box[1] * Float(h) / 2).rounded(.down)))
         let j1 = min(ch - 1, Int(((box[1] + box[3]) * Float(h) / 2).rounded(.up)))
         guard k0 <= k1, j0 <= j1 else { return look }
@@ -40,11 +43,12 @@ enum Appearance {
                 let nx = ((2 * Float(k) + 1) / Float(w) - cx) / rx
                 let r2 = nx * nx + ny * ny
                 if r2 >= 1 { continue }
-                let x0 = min(2 * k, w - 1)
-                let x1 = min(2 * k + 1, w - 1)
+                let kk = k % cw
+                let x0 = min(2 * kk, w - 1)
+                let x1 = min(2 * kk + 1, w - 1)
                 var y = (Int(luma[y0 * w + x0]) + Int(luma[y0 * w + x1]) + Int(luma[y1 * w + x0]) + Int(luma[y1 * w + x1]) + 2) / 4
-                var u = frame.cb.map { Int($0[j * cw + k]) } ?? 128
-                var v = frame.cr.map { Int($0[j * cw + k]) } ?? 128
+                var u = frame.cb.map { Int($0[j * cw + kk]) } ?? 128
+                var v = frame.cr.map { Int($0[j * cw + kk]) } ?? 128
                 if !full {
                     y = fullLuma(y)
                     u = fullChroma(u)

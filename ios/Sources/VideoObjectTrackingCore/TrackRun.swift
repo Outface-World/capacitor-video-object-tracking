@@ -90,13 +90,13 @@ final class TrackRun {
 
     /// `seedUs`: the start time. `endUs`: `Int64.max` for a range with no end. `sphere`: the video
     /// is equirectangular, and `subject` is in fractions of its frame. `findAgain`: find the
-    /// subject again after it is lost, for a box on a flat video only.
+    /// subject again after it is lost, for a box only.
     init(open: @escaping () throws -> FrameReader, subject: TrackSubject, seedUs: Int64, startUs: Int64, endUs: Int64,
          sphere: Bool = false, bufferBytes: Int = TrackRun.bufferBytes, findAgain: FindAgainSettings? = nil) {
         self.open = open
         self.subject = subject
         self.sphere = sphere
-        if case .box = subject, !sphere { self.findAgain = findAgain } else { self.findAgain = nil }
+        if case .box = subject { self.findAgain = findAgain } else { self.findAgain = nil }
         self.seedUs = seedUs
         requestedStartUs = startUs
         requestedEndUs = endUs
@@ -137,7 +137,8 @@ final class TrackRun {
         let find = findAgain.map { settings in
             FindAgain(detector: settings.detector, label: settings.label, threshold: settings.threshold,
                       maxGapUs: settings.maxGapUs,
-                      listener: FindAgain.Listener(stopped: listener.stopped, label: listener.label, off: listener.findAgainOff))
+                      listener: FindAgain.Listener(stopped: listener.stopped, label: listener.label, off: listener.findAgainOff),
+                      wraps: sphere)
         }
         if let find = find, case let .box(x, y, width, height) = subject { find.start(seedFrame, [x, y, width, height]) }
         if listener.stopped() { throw TrackStopped() }

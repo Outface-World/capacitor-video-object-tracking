@@ -301,8 +301,16 @@ public final class Models {
 
     /// The model as a track's detector: each run takes its turn on the model's queue with
     /// `detect()`'s. The detector holds the model, so a track keeps it after `remove`.
-    static func detector(_ model: Loaded) -> FindAgain.Detector {
-        { frame, label in try model.queue.sync { try detect(model, frame, label: label) } }
+    /// For `sphere`, an equirectangular video, the model runs on each of `SphereDetect.views`, or on
+    /// `SphereDetect.near` round the box it is asked to look round.
+    static func detector(_ model: Loaded, sphere: Bool = false) -> FindAgain.Detector {
+        if !sphere { return { frame, label, _ in try model.queue.sync { try detect(model, frame, label: label) } } }
+        return { frame, label, near in
+            let layout = model.layout
+            let views = near.map { [SphereDetect.near($0, width: layout.width, height: layout.height)] }
+                ?? SphereDetect.views(width: layout.width, height: layout.height)
+            return try model.queue.sync { try detectOnSphere(model, frame, label: label, views: views) }
+        }
     }
 
     /// One tracking frame through `model`: the detections of `label`, or of every label for nil.

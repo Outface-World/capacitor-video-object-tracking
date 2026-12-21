@@ -45,10 +45,11 @@ final class TrackSide {
         let on = follower.step(frame)
         let row = follower.row(timeUs: frame.timeUs)
         if !on { return lose(row) }
-        if finding, let find = find, let label = find.label, due(frame.timeUs), let found = find.detect(frame, label) {
-            if let there = found.first(where: { FindAgain.onBox(FindAgain.box(of: $0), row.values) }) {
+        if finding, let find = find, let label = find.label, due(frame.timeUs),
+           let found = find.detect(frame, label, near: row.values) {
+            if let there = found.first(where: { FindAgain.onBox(FindAgain.box(of: $0), row.values, wraps: find.wraps) }) {
                 misses = 0
-                let look = Appearance.of(frame, FindAgain.box(of: there))
+                let look = find.look(frame, FindAgain.box(of: there))
                 if find.template.score(look) >= find.threshold { find.template.add(look) }
             } else {
                 misses += 1
@@ -83,7 +84,7 @@ final class TrackSide {
         var best: (detection: Detection, look: [Float])?
         var bestScore = find.threshold
         for detection in found where detection.label == label {
-            let look = Appearance.of(frame, FindAgain.box(of: detection))
+            let look = find.look(frame, FindAgain.box(of: detection))
             let score = find.template.score(look)
             if score >= bestScore {
                 bestScore = score
@@ -96,6 +97,8 @@ final class TrackSide {
         follower = next
         misses = 0
         find.template.add(look)
+        // On the sphere the follower gives the row its direction and field of view.
+        if find.wraps { return next.row(timeUs: frame.timeUs).recovered(likeness: bestScore) }
         return TrackRow.recovered(timeUs: frame.timeUs, box: FindAgain.box(of: detection), likeness: bestScore)
     }
 

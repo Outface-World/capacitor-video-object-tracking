@@ -180,6 +180,55 @@ enum Letterbox {
         }
     }
 
+    /// The same, from an equirectangular tracking frame with colour: each input pixel averages the
+    /// brightness and colour of its samples, then turns them into RGB.
+    static func fillView(_ frame: LumaFrame, view: Sphere.View, channelsFirst: Bool, out: inout [Float]) {
+        let width = view.width, height = view.height
+        let shownW = frame.width, shownH = frame.height
+        let columns = width + 1
+        let (cu, cv) = corners(view, shownWidth: shownW, shownHeight: shownH)
+        let half = Double(shownW) / 2
+        func near(_ u: Double, _ to: Double) -> Double {
+            u - to > half ? u - Double(shownW) : to - u > half ? u + Double(shownW) : u
+        }
+        let plane = width * height, cw = LumaFrame.chromaWidth(shownW)
+        let m = frame.matrix ?? Matrix(standard: Matrix.bt601, fullRange: true)
+        let luma = frame.pixels, cb = frame.cb ?? [], cr = frame.cr ?? []
+        let colour = !cb.isEmpty
+        func clamp(_ value: Float) -> Float { value < 0 ? 0 : min(255, value) }
+        for oy in 0..<height {
+            for ox in 0..<width {
+                let k = oy * columns + ox
+                let u00 = cu[k], u10 = near(cu[k + 1], u00), u01 = near(cu[k + columns], u00), u11 = near(cu[k + columns + 1], u00)
+                let v00 = cv[k], v10 = cv[k + 1], v01 = cv[k + columns], v11 = cv[k + columns + 1]
+                let spanU = max(u00, u10, u01, u11) - min(u00, u10, u01, u11)
+                let spanV = max(v00, v10, v01, v11) - min(v00, v10, v01, v11)
+                let n = max(1, min(maxSamples, Int(max(spanU, spanV).rounded(.up))))
+                var sy = 0, su = 0, sv = 0
+                for q in 0..<n {
+                    let t = (Double(q) + 0.5) / Double(n)
+                    for p in 0..<n {
+                        let s = (Double(p) + 0.5) / Double(n)
+                        let u = (u00 * (1 - s) + u10 * s) * (1 - t) + (u01 * (1 - s) + u11 * s) * t
+                        let v = (v00 * (1 - s) + v10 * s) * (1 - t) + (v01 * (1 - s) + v11 * s) * t
+                        let x = ((Int(u.rounded(.down)) % shownW) + shownW) % shownW
+                        let y = max(0, min(shownH - 1, Int(v.rounded(.down))))
+                        sy += Int(luma[y * shownW + x])
+                        let c = (y >> 1) * cw + (x >> 1)
+                        su += colour ? Int(cb[c]) : 128
+                        sv += colour ? Int(cr[c]) : 128
+                    }
+                }
+                let count = Float(n * n)
+                let y = m.yScale * (Float(sy) / count - m.yOffset)
+                let u = Float(su) / count - 128
+                let v = Float(sv) / count - 128
+                store(clamp(y + m.bCb * u), clamp(y - m.gCb * u - m.gCr * v), clamp(y + m.rCr * v), at: oy * width + ox,
+                      plane: plane, channelsFirst: channelsFirst, out: &out)
+            }
+        }
+    }
+
     /// Where each pixel corner of `view` falls in the frame as shown, in pixels from its top-left
     /// edge: `(width + 1) × (height + 1)` points, row by row.
     private static func corners(_ view: Sphere.View, shownWidth: Int, shownHeight: Int) -> ([Double], [Double]) {

@@ -22,7 +22,7 @@ extension TrackJobsTests {
     func testAJobThatFindsAgainReportsItsStateAndTheLabelOfADrawnBox() throws {
         let scene = CoverScene.one(130, withSecond: false)
         clips["a"] = { scene }
-        let id = jobs.add(try found("a", box: scene.box(0), stream: true), detector: { frame, label in
+        let id = jobs.add(try found("a", box: scene.box(0), stream: true), detector: { frame, label, _ in
             scene.detections(CoverScene.frameAt(frame.timeUs), label)
         })
         XCTAssertNil(jobs.job(id)["label"], "a drawn box has no label until the start frame is seen")
@@ -57,7 +57,7 @@ extension TrackJobsTests {
     func testADrawnBoxWithNoDetectionUnderItTurnsFindAgainOffAndSaysWhy() throws {
         let scene = CoverScene.one(60, withSecond: false)
         clips["a"] = { scene }
-        let id = jobs.add(try found("a", box: [0.05, 0.6, 0.2, 0.3]), detector: { frame, label in
+        let id = jobs.add(try found("a", box: [0.05, 0.6, 0.2, 0.3]), detector: { frame, label, _ in
             scene.detections(CoverScene.frameAt(frame.timeUs), label)
         })
         wait(id, toBe: "done")
@@ -83,7 +83,7 @@ extension TrackJobsTests {
         do {
             let kept = Kept()
             watched = kept
-            id = jobs.add(try found("a", box: scene.box(0), label: CoverScene.label), detector: { frame, label in
+            id = jobs.add(try found("a", box: scene.box(0), label: CoverScene.label), detector: { frame, label, _ in
                 _ = kept
                 return scene.detections(CoverScene.frameAt(frame.timeUs), label)
             })
@@ -100,7 +100,7 @@ extension TrackJobsTests {
         let gate = DispatchSemaphore(value: 0)
         clips["a"] = { scene }
         var calls = 0
-        let id = jobs.add(try found("a", box: scene.box(0), label: CoverScene.label), detector: { frame, label in
+        let id = jobs.add(try found("a", box: scene.box(0), label: CoverScene.label), detector: { frame, label, _ in
             calls += 1
             if calls == 2 {
                 // The second run of the first try fails, then the app goes to the background.

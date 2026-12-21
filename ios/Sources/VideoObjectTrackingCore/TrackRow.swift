@@ -48,6 +48,12 @@ public struct TrackRow: Equatable {
         TrackRow(timeUs: timeUs, isBox: true, values: box, tracked: [true], confidence: likeness, sphere: nil, recovered: true)
     }
 
+    /// This row as the first after a gap, `likeness` its score.
+    func recovered(likeness: Float) -> TrackRow {
+        TrackRow(timeUs: timeUs, isBox: isBox, values: values, tracked: tracked, confidence: likeness, sphere: sphere,
+                 recovered: true)
+    }
+
     public var anyTracked: Bool { tracked.contains(true) }
 
     /// Milliseconds, to the microsecond.

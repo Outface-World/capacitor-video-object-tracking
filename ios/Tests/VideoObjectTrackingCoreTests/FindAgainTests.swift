@@ -36,7 +36,7 @@ final class FindAgainTests: XCTestCase {
     }
 
     private func scripted(_ scene: CoverScene, _ counter: Counter = Counter()) -> FindAgain.Detector {
-        { frame, label in
+        { frame, label, _ in
             counter.runs += 1
             return scene.detections(CoverScene.frameAt(frame.timeUs), label)
         }
@@ -128,7 +128,7 @@ final class FindAgainTests: XCTestCase {
         let heard = Heard()
         // Each detector run's time, and whether the listener had a lost row by then.
         var runs: [(timeUs: Int64, heardLost: Bool)] = []
-        let detector: FindAgain.Detector = { frame, label in
+        let detector: FindAgain.Detector = { frame, label, _ in
             runs.append((frame.timeUs, heard.heardLost))
             return scene.detections(CoverScene.frameAt(frame.timeUs), label)
         }
@@ -244,7 +244,7 @@ final class FindAgainTests: XCTestCase {
         let heard = Heard()
         // Half a second into the stretch where the square is hidden, after its lost row.
         let looking = scene.firstHidden(0) + 15
-        let failing: FindAgain.Detector = { frame, label in
+        let failing: FindAgain.Detector = { frame, label, _ in
             if CoverScene.frameAt(frame.timeUs) > looking { throw Broken() }
             return scene.detections(CoverScene.frameAt(frame.timeUs), label)
         }
@@ -256,7 +256,7 @@ final class FindAgainTests: XCTestCase {
     func testADetectorThatFailsWhileTrackingLeavesThePlainTrack() throws {
         let scene = CoverScene.one(60, withSecond: false)
         let heard = Heard()
-        let failing: FindAgain.Detector = { frame, label in
+        let failing: FindAgain.Detector = { frame, label, _ in
             if frame.timeUs > 0 { throw Broken() }
             return scene.detections(0, label)
         }
@@ -269,7 +269,7 @@ final class FindAgainTests: XCTestCase {
     func testAStopDuringADetectorRunIsAStopNotAFailure() throws {
         let scene = CoverScene.one(130, withSecond: false)
         let heard = Heard()
-        let stopping: FindAgain.Detector = { frame, label in
+        let stopping: FindAgain.Detector = { frame, label, _ in
             if frame.timeUs > 1_000_000 {
                 heard.stop = true
                 throw Broken()
