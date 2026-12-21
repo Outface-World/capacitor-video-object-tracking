@@ -9,11 +9,9 @@ enum Appearance {
     static let cBins = 4
     static let bins = yBins * cBins * cBins
 
-    /// The look of what is inside `box` (`[x, y, width, height]`, fractions of the frame): one
-    /// histogram for each half, `bins` values each, each half summing to 1, or to 0 where the half
-    /// holds no sample.
-    /// `wraps`: on an equirectangular frame, where a box that runs on past the right edge takes the
-    /// rest of its samples from the left.
+    /// The look inside `box` (`[x, y, width, height]`, fractions of the frame): a histogram of `bins`
+    /// for each half, summing to 1, or 0 where it holds no sample. For `wraps`, an equirectangular
+    /// frame, a box past the right edge takes the rest of its samples from the left.
     static func of(_ frame: LumaFrame, _ box: [Float], wraps: Bool = false) -> [Float] {
         var look = [Float](repeating: 0, count: 2 * bins)
         let w = frame.width

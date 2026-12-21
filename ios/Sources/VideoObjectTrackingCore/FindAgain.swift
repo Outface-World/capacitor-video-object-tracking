@@ -20,9 +20,8 @@ final class FindAgain {
     static let offModel = "model-unavailable"
     static let offDetector = "detector-failed"
 
-    /// Runs the model on a frame: the detections, boxes as fractions of it, of the label only, or
-    /// of every label for nil; round `near` where the detector can look closer, else the whole
-    /// frame's. On an equirectangular frame a box may run on past the right edge onto the left.
+    /// The detections in a frame, boxes as fractions of it (past the right edge on the sphere), of
+    /// the label or of every label for nil, round `near` or over the whole frame for nil.
     /// `Models.detector` on a device, scripted in the tests.
     typealias Detector = (_ frame: LumaFrame, _ label: String?, _ near: [Float]?) throws -> [Detection]
 

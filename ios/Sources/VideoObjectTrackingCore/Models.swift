@@ -299,10 +299,9 @@ public final class Models {
         return ["timeMs": Double(frame.timeUs) / 1000, "detections": found.map(\.json)]
     }
 
-    /// The model as a track's detector: each run takes its turn on the model's queue with
-    /// `detect()`'s. The detector holds the model, so a track keeps it after `remove`.
-    /// For `sphere`, an equirectangular video, the model runs on each of `SphereDetect.views`, or on
-    /// `SphereDetect.near` round the box it is asked to look round.
+    /// The model as a track's detector, run on the model's queue in turn with `detect()`, holding the
+    /// model so a track keeps it after `remove`. For `sphere` it runs on `SphereDetect.near` round a
+    /// box, or on every view of `SphereDetect.views`.
     static func detector(_ model: Loaded, sphere: Bool = false) -> FindAgain.Detector {
         if !sphere { return { frame, label, _ in try model.queue.sync { try detect(model, frame, label: label) } } }
         return { frame, label, near in
