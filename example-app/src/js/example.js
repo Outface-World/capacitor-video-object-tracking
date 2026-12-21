@@ -414,13 +414,14 @@ async function startTrack(startTimeMs) {
   release();
   const started = performance.now();
   try {
+    const findAgain = findAgainOption();
     const { jobId } = await VideoObjectTracking.track({
       video: file,
       startTimeMs,
       stream: true,
       ...projection(),
       ...subject,
-      findAgain: findAgainOption(),
+      findAgain,
     });
     job = { id: jobId, run: 0, started, state: 'queued', rows: [] };
     $('find-again-state').textContent = findAgain ? 'Find again is on.' : '';
