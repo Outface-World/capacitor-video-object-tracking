@@ -155,6 +155,8 @@ find-again off for the rest of the job. Both platforms use the same constants.
   the sphere cover clip, before the panel reaches the chair, the test model's confidence in it
   there was 0.31 to 0.79 and in a 70° view, twice its size, 0.75 to 0.86. Checks at 110° lost the
   chair in plain view.
+  The near view is upright like `detect()`'s, so a subject the model misses upright (the example
+  clip's card, upside down after it passes overhead) fails the checks and is lost in plain view.
   The box the tracker is seeded with on a find is the detection's; the `recovered` row is the new
   `SphereFollower`'s first row, so it carries the direction and field of view.
 - **Off.** `no-detection-under-box`, `model-unavailable` (Android: the model could not be loaded
