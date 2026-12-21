@@ -394,13 +394,13 @@ public class FindAgainOnDeviceTest {
     }
 
     @Test
-    public void aRequestThatFailsToQueueGivesItsModelBack() throws Exception {
+    public void aRequestRefusedBeforeItIsQueuedTakesNoHold() throws Exception {
         Models.Loaded model = testModel();
         Truth truth = new Truth(asset("cover.json"));
         File video = copy("cover.mp4", "cover.mp4");
         char[] title = new char[20_000];
         Arrays.fill(title, 'a');
-        // WorkManager refuses input data over 10 KB.
+        // WorkManager refuses input data over 10 KB, before the job holds the model.
         JSONObject options = boxRequest(video, 0, truth.boxes.get(0), "chair", model.id).put("notificationTitle", new String(title));
         try {
             add(options);

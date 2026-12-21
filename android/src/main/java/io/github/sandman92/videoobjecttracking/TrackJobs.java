@@ -69,6 +69,17 @@ final class TrackJobs {
         return add(request, TrackEvents.PROCESS);
     }
 
+    /** What a job that finds again records for a run after its process ends: the model it holds and the settings. */
+    private static JSONObject findAgainRecord(String id, TrackRequest request) throws JSONException {
+        JSONObject find = new JSONObject()
+            .put("modelId", request.findAgainModelId)
+            .put("model", Models.heldBy(id).request.options)
+            .putOpt("label", request.label)
+            .put("threshold", (double) request.threshold);
+        if (request.maxGapUs != Long.MAX_VALUE) find.put("maxGapUs", request.maxGapUs);
+        return find;
+    }
+
     /**
      * The same, as taken by the process named {@code process}. A track that finds again holds its
      * model from here; refused as {@code unknown-model} where the model was unloaded since the
@@ -97,28 +108,14 @@ final class TrackJobs {
                     .build()
             )
             .build();
-        JSONObject find = null;
-        if (request.findAgainModelId != null) {
-            if (!Models.hold(id, request.findAgainModelId)) {
-                throw new TrackRequest.Refusal("unknown-model", "No model " + request.findAgainModelId + " is loaded");
-            }
-            try {
-                find = new JSONObject()
-                    .put("modelId", request.findAgainModelId)
-                    .put("model", Models.heldBy(id).request.options)
-                    .putOpt("label", request.label)
-                    .put("threshold", (double) request.threshold);
-                if (request.maxGapUs != Long.MAX_VALUE) find.put("maxGapUs", request.maxGapUs);
-            } catch (JSONException | RuntimeException unrecorded) {
-                Models.release(id);
-                throw unrecorded;
-            }
+        if (request.findAgainModelId != null && !Models.hold(id, request.findAgainModelId)) {
+            throw new TrackRequest.Refusal("unknown-model", "No model " + request.findAgainModelId + " is loaded");
         }
         // Held until `queued` is sent: the worker's `running` waits for it.
         synchronized (TrackEvents.ORDER) {
             try {
                 if (request.label != null) files.noteLabel(id, request.label);
-                if (find != null) files.noteFindAgain(id, find);
+                if (request.findAgainModelId != null) files.noteFindAgain(id, findAgainRecord(id, request));
                 keepAccess(id, request.video);
                 WorkManager.getInstance(context)
                     .beginUniqueWork(CHAIN, ExistingWorkPolicy.APPEND_OR_REPLACE, job)
