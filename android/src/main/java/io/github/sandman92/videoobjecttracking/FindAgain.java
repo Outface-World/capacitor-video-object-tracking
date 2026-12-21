@@ -4,7 +4,7 @@ import java.util.List;
 
 /**
  * Finding a lost subject again with a detector, for one track: the settings, the subject's label
- * and look, which both sides share, and whether it is still on. {@link Follower} uses it on each
+ * and look, which both sides share, and whether it is still on. {@link TrackSide} uses it on each
  * side. {@code FindAgain.swift} is the same on iOS. Plain Java, so it runs under JUnit.
  * {@code docs/how-it-works.md} → "Finding a subject again".
  */

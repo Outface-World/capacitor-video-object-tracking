@@ -4,8 +4,8 @@ A small Capacitor 8 app for trying the plugin on a device, an emulator or a simu
 
 The line under the buttons is what `deviceInfo()` answers.
 
-1. **Pick a video** from the device, **Use the generated clip**, **Use the object clip** or **Use
-   the cover clip**.
+1. **Pick a video** from the device, **Use the generated clip**, **Use the 360° clip**, **Use the
+   object clip** or **Use the cover clip**.
 2. Pause on a frame. Choose **Box** and drag a box round the subject, or choose **Points** and tap
    up to three points on it. **Clear** starts again.
 3. **Track** starts a streaming track from that frame. The bar shows its progress and **Cancel**
@@ -14,6 +14,21 @@ The line under the buttons is what `deviceInfo()` answers.
    part before the start frame fills in after the part that follows it.
 5. The line at the bottom says how long a finished track took, or why a track failed. A refused
    call shows its code and reason there.
+
+On a 360° video:
+
+1. **Use the 360° clip**, which turns **360°** on, or pick a stitched equirectangular video and
+   turn **360°** on. `track()` and `detect()` are then called with
+   `projection: 'equirectangular'`. A flat video with **360°** on is refused as
+   `not-equirectangular`.
+2. Draw a box or points and **Track**, or **Detect** and tap a box. A box across the left and right
+   edges is drawn in two parts, the rest of it from the left edge.
+3. The line under the video shows the row's yaw, pitch and field of view as numbers, or each
+   detection's.
+4. The follow view under it is a smaller flat view of the playing video pointed at the row's
+   direction, 1.4 times as wide as the row's field of view, from 20° to 150°. Before the first row
+   and after a lost row it holds the last direction it had; at first it faces yaw 0, pitch 0,
+   90° wide. It needs WebGL, and is hidden where the WebView has none.
 
 To detect:
 
@@ -84,6 +99,14 @@ web assets to its cache directory before tracking it.
 
 The README's Measurements table is filled from this clip: start a track from the first frame with
 a box round the card, and again with three points on it.
+
+## The 360° clip
+
+`src/assets/sphere.mp4` is 12 s of a stitched equirectangular video, 1440 × 720 at 30 frames a
+second: the chair card of the plugin's 360° test clips going once round the meridian of yaw 0° and
+180°, over the point overhead at 3 s, across the left and right edges at 6 s and under the point
+underfoot at 9 s. `npm run clip:sphere` makes it again with `ffmpeg`
+(`scripts/make-sphere-clip.mjs`, from `test-fixtures/sphere/scene.mjs`).
 
 ## What it uses
 

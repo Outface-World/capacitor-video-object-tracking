@@ -289,6 +289,7 @@ public final class Models {
 
     /// One frame of `request`'s video through the model. Run it on the model's queue.
     public func detect(_ model: Loaded, _ request: DetectRequest) throws -> [String: Any] {
+        if request.sphere { return try detectOnSphere(model, request) }
         let frame = try ColorFrames.fill(url: request.url, timeUs: request.timeUs, layout: model.layout, out: &model.input)
         try model.runner.run(model.input, &model.output)
         let found = YoloxDecoder.decode(model.output, layout: model.layout, labels: model.description.labels,
@@ -316,6 +317,27 @@ public final class Models {
                                    YoloxDecoder.Options(keep: label.map { only in labels.map { $0 == only } },
                                                         minConfidence: FindAgain.minConfidence,
                                                         maxResults: YoloxDecoder.defaultMaxResults))
+    }
+
+    /// `detect()` on an equirectangular frame: the model runs on each of `SphereDetect.views`.
+    private func detectOnSphere(_ model: Loaded, _ request: DetectRequest) throws -> [String: Any] {
+        let layout = model.layout
+        let options = YoloxDecoder.Options(keep: request.keep, minConfidence: request.minConfidence, maxResults: Int(Int32.max))
+        var found: [SphereDetect.Found] = []
+        let used = try ColorFrames.shown(url: request.url, timeUs: request.timeUs, size: { shownW, shownH in
+            let height = min(shownH, SphereDetect.frameHeight)
+            // Even, for the decoder.
+            return (max(2, Int((Double(shownW) * Double(height) / Double(shownH) / 2).rounded()) * 2), height)
+        }, body: { frame in
+            found = try SphereDetect.detect(SphereDetect.views(width: layout.width, height: layout.height),
+                                            maxResults: request.maxResults) { view in
+                Letterbox.fillView(frame, view: view, channelsFirst: layout.channelsFirst, out: &model.input)
+                try model.runner.run(model.input, &model.output)
+                return YoloxDecoder.decode(model.output, layout: layout, labels: model.description.labels,
+                                           frameWidth: view.width, frameHeight: view.height, options)
+            }
+        })
+        return ["timeMs": Double(used.timeUs) / 1000, "detections": found.map(\.json)]
     }
 
     /// The model alone on generated input. Run it on the model's queue.

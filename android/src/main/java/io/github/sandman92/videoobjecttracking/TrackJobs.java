@@ -90,6 +90,7 @@ final class TrackJobs {
                     .putLong(TrackWorker.KEY_RANGE_END_US, request.rangeEndUs)
                     .putFloatArray(TrackWorker.KEY_COORDS, request.coords)
                     .putBoolean(TrackWorker.KEY_IS_BOX, request.isBox)
+                    .putBoolean(TrackWorker.KEY_SPHERE, request.sphere)
                     .putBoolean(TrackWorker.KEY_STREAM, request.stream)
                     .putString(TrackWorker.KEY_TITLE, request.notificationTitle)
                     .putString(TrackWorker.KEY_PROCESS, process)
@@ -137,9 +138,10 @@ final class TrackJobs {
         checks.execute(() ->
             seedChecks.run(id, this::started, () ->
                 new TrackRun(
-                    () -> new FrameSource(context, request.video),
+                    () -> new FrameSource(context, request.video, request.sphere ? FrameSource.SPHERE_SHORT_SIDE : FrameSource.SHORT_SIDE),
                     request.coords,
                     request.isBox,
+                    request.sphere,
                     request.startTimeUs,
                     request.rangeStartUs,
                     request.rangeEndUs,

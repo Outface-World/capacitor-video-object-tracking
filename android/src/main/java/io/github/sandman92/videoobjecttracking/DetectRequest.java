@@ -26,14 +26,17 @@ final class DetectRequest {
     final boolean[] keep;
     final float minConfidence;
     final int maxResults;
+    /** The video is equirectangular: {@code projection: 'equirectangular'}. */
+    final boolean sphere;
 
-    private DetectRequest(String modelId, String video, long timeUs, boolean[] keep, float minConfidence, int maxResults) {
+    private DetectRequest(String modelId, String video, long timeUs, boolean[] keep, float minConfidence, int maxResults, boolean sphere) {
         this.modelId = modelId;
         this.video = video;
         this.timeUs = timeUs;
         this.keep = keep;
         this.minConfidence = minConfidence;
         this.maxResults = maxResults;
+        this.sphere = sphere;
     }
 
     private static Refusal invalid(String message) {
@@ -59,6 +62,10 @@ final class DetectRequest {
     }
 
     static DetectRequest parse(JSONObject options, Labels models, TrackRequest.Duration duration) throws Refusal {
+        return parse(options, models, duration, (video) -> null);
+    }
+
+    static DetectRequest parse(JSONObject options, Labels models, TrackRequest.Duration duration, TrackRequest.Shape shape) throws Refusal {
         String modelId = string(options, "modelId");
         String video = string(options, "video");
         double timeMs = number(options, "timeMs", true);
@@ -78,6 +85,7 @@ final class DetectRequest {
         Double minConfidence = number(options, "minConfidence", false);
         Double maxResults = number(options, "maxResults", false);
         if (maxResults != null && maxResults != Math.rint(maxResults)) throw invalid("maxResults is not a whole number");
+        boolean sphere = TrackRequest.projection(options);
 
         int scheme = video.indexOf("://");
         if (scheme > 0) {
@@ -110,13 +118,17 @@ final class DetectRequest {
         if (timeMs < 0 || timeMs > durationMs + TrackRequest.END_SLACK_MS) {
             throw new Refusal("time-outside-video", "timeMs is not inside the video");
         }
+        if (sphere && !TrackRequest.equirectangular(shape.shown(video))) {
+            throw new Refusal("not-equirectangular", "The video's frame is not twice as wide as it is high");
+        }
         return new DetectRequest(
             modelId,
             video,
             Math.round(Math.min(timeMs, durationMs) * 1e3),
             keep,
             confidence,
-            maxResults == null ? YoloxDecoder.DEFAULT_MAX_RESULTS : (int) Math.min(Integer.MAX_VALUE, (double) maxResults)
+            maxResults == null ? YoloxDecoder.DEFAULT_MAX_RESULTS : (int) Math.min(Integer.MAX_VALUE, (double) maxResults),
+            sphere
         );
     }
 }

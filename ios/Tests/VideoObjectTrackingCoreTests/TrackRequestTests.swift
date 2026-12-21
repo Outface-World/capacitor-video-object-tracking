@@ -15,6 +15,12 @@ final class TrackRequestTests: XCTestCase {
         return try XCTUnwrap(root["cases"] as? [[String: Any]])
     }
 
+    /// A case's `shownSize`, (width, height); nil when absent or null.
+    static func shownSize(_ item: [String: Any]) -> (Int, Int)? {
+        guard let size = item["shownSize"] as? [Int], size.count == 2 else { return nil }
+        return (size[0], size[1])
+    }
+
     func testEveryCaseIsRefusedWithItsCodeOrAccepted() throws {
         let cases = try Self.vectors()
         XCTAssertGreaterThan(cases.count, 30)
@@ -24,8 +30,10 @@ final class TrackRequestTests: XCTestCase {
             let duration = item["durationMs"] as? Double
             let expected = item["code"] as? String
             let models = item["models"] as? [String] ?? []
+            let shown = Self.shownSize(item)
             do {
-                _ = try TrackRequest(options, models: { models.contains($0) }, durationMs: { _ in duration })
+                _ = try TrackRequest(options, models: { models.contains($0) }, durationMs: { _ in duration },
+                                     shownSize: { _ in shown })
                 XCTAssertNil(expected, "\(name): accepted, expected \(expected ?? "")")
             } catch let refusal as Refusal {
                 XCTAssertEqual(refusal.code, expected, "\(name): \(refusal.message)")

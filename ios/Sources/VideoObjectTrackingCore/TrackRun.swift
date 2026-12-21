@@ -72,6 +72,8 @@ final class TrackRun {
 
     private let open: () throws -> FrameReader
     private let subject: TrackSubject
+    /// The video is equirectangular: the subject is followed over its sphere.
+    private let sphere: Bool
     private let seedUs: Int64
     private let requestedStartUs: Int64
     private let requestedEndUs: Int64
@@ -86,13 +88,15 @@ final class TrackRun {
     private(set) var startUs: Int64 = 0
     private(set) var endUs: Int64 = 0
 
-    /// `seedUs`: the start time. `endUs`: `Int64.max` for a range with no end. `findAgain`: find
-    /// the subject again after it is lost, for a box only.
+    /// `seedUs`: the start time. `endUs`: `Int64.max` for a range with no end. `sphere`: the video
+    /// is equirectangular, and `subject` is in fractions of its frame. `findAgain`: find the
+    /// subject again after it is lost, for a box on a flat video only.
     init(open: @escaping () throws -> FrameReader, subject: TrackSubject, seedUs: Int64, startUs: Int64, endUs: Int64,
-         bufferBytes: Int = TrackRun.bufferBytes, findAgain: FindAgainSettings? = nil) {
+         sphere: Bool = false, bufferBytes: Int = TrackRun.bufferBytes, findAgain: FindAgainSettings? = nil) {
         self.open = open
         self.subject = subject
-        if case .box = subject { self.findAgain = findAgain } else { self.findAgain = nil }
+        self.sphere = sphere
+        if case .box = subject, !sphere { self.findAgain = findAgain } else { self.findAgain = nil }
         self.seedUs = seedUs
         requestedStartUs = startUs
         requestedEndUs = endUs
@@ -121,7 +125,7 @@ final class TrackRun {
     /// The same, from frames already open.
     func check(_ frames: FrameReader) throws {
         range(frames)
-        _ = try followable(FlowPyramid(seedFrame(frames)))
+        _ = try followable(seedFrame(frames))
     }
 
     /// The same, from frames already open.
@@ -129,8 +133,7 @@ final class TrackRun {
         range(frames)
         let seedFrame = try seedFrame(frames)
         if listener.stopped() { throw TrackStopped() }
-        let seed = FlowPyramid(seedFrame)
-        let forward = try followable(seed)
+        let forward = try followable(seedFrame)
         let find = findAgain.map { settings in
             FindAgain(detector: settings.detector, label: settings.label, threshold: settings.threshold,
                       maxGapUs: settings.maxGapUs,
@@ -143,8 +146,8 @@ final class TrackRun {
 
         // Forwards, streamed, thinned from the start frame.
         var batcher = Batcher(forward: true)
-        batcher.add(TrackRow(forward, timeUs: seedPts), to: &path, listener)
-        let ahead = Follower(forward, seedUs: seedPts, find: find)
+        batcher.add(forward.row(timeUs: seedPts), to: &path, listener)
+        let ahead = TrackSide(forward, seedUs: seedPts, find: find, seeder: boxFollower)
         if endUs >= seedPts + Self.minGapUs {
             try frames.read(fromUs: seedPts + Self.minGapUs, toUs: endUs, minGapUs: Self.minGapUs) { frame in
                 if let row = ahead.step(frame) { batcher.add(row, to: &path, listener) }
@@ -157,14 +160,14 @@ final class TrackRun {
         let forwardShare = Double(endUs - seedPts) / total
         listener.progress(forwardShare)
 
-        let back = Follower(SubjectTracker(seed, subject), seedUs: seedPts, find: find)
+        let back = TrackSide(follower(seedFrame), seedUs: seedPts, find: find, seeder: boxFollower)
         try runBackward(frames, back, frameBytes: seedFrame.bytes, into: &path, listener) { forwardShare + Double($0) / total }
         return path
     }
 
     /// Backwards, a piece at a time, each walked in reverse. Samples are counted from the start
     /// frame: each at least `minGapUs` before the last.
-    private func runBackward(_ frames: FrameReader, _ back: Follower, frameBytes: Int, into path: inout TrackPath,
+    private func runBackward(_ frames: FrameReader, _ back: TrackSide, frameBytes: Int, into path: inout TrackPath,
                              _ listener: Listener, progress: (Int64) -> Double) throws {
         var batcher = Batcher(forward: false)
         let fits = max(2, bufferBytes / max(1, frameBytes))
@@ -250,9 +253,23 @@ final class TrackRun {
         return frame
     }
 
+    /// A tracker on the start frame `seed`, for one side of the track.
+    private func follower(_ seed: LumaFrame) -> Follower {
+        follower(seed, subject)
+    }
+
+    /// A tracker on `frame` for `box`, normalised to the frame: where a side starts again once its subject is found.
+    private func boxFollower(_ frame: LumaFrame, _ box: [Float]) -> Follower {
+        follower(frame, .box(x: box[0], y: box[1], width: box[2], height: box[3]))
+    }
+
+    private func follower(_ frame: LumaFrame, _ subject: TrackSubject) -> Follower {
+        sphere ? SphereFollower(frame, subject) : FlatFollower(frame, subject)
+    }
+
     /// A tracker on the start frame, if there is anything there to follow.
-    private func followable(_ seed: FlowPyramid) throws -> SubjectTracker {
-        let tracker = SubjectTracker(seed, subject)
+    private func followable(_ seed: LumaFrame) throws -> Follower {
+        let tracker = follower(seed)
         switch tracker.nothingToFollow() {
         case nil:
             return tracker

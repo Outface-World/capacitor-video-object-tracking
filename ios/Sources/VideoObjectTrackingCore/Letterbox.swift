@@ -125,6 +125,79 @@ enum Letterbox {
         }
     }
 
+    /// Fill `out`, `3 × width × height` floats for the view's size, with a flat view cut from an
+    /// equirectangular frame. Each input pixel averages up to `maxSamples` × `maxSamples` samples
+    /// spread over the part of the frame it covers. `Letterbox.fillView` on Android.
+    static func fillView(_ frame: Frame, view: Sphere.View, channelsFirst: Bool, out: inout [Float]) {
+        let width = view.width, height = view.height
+        let shownW = frame.turn.isQuarter ? frame.height : frame.width
+        let shownH = frame.turn.isQuarter ? frame.width : frame.height
+        let columns = width + 1
+        let (cu, cv) = corners(view, shownWidth: shownW, shownHeight: shownH)
+        let half = Double(shownW) / 2
+        // The corners unwrapped next to the first, across the frame's left and right edges.
+        func near(_ u: Double, _ to: Double) -> Double {
+            u - to > half ? u - Double(shownW) : to - u > half ? u + Double(shownW) : u
+        }
+        let plane = width * height
+        let bgra = frame.bgra
+        for oy in 0..<height {
+            for ox in 0..<width {
+                let k = oy * columns + ox
+                let u00 = cu[k], u10 = near(cu[k + 1], u00), u01 = near(cu[k + columns], u00), u11 = near(cu[k + columns + 1], u00)
+                let v00 = cv[k], v10 = cv[k + 1], v01 = cv[k + columns], v11 = cv[k + columns + 1]
+                let spanU = max(u00, u10, u01, u11) - min(u00, u10, u01, u11)
+                let spanV = max(v00, v10, v01, v11) - min(v00, v10, v01, v11)
+                let n = max(1, min(maxSamples, Int(max(spanU, spanV).rounded(.up))))
+                var sb = 0, sg = 0, sr = 0
+                for q in 0..<n {
+                    let t = (Double(q) + 0.5) / Double(n)
+                    for p in 0..<n {
+                        let s = (Double(p) + 0.5) / Double(n)
+                        let u = (u00 * (1 - s) + u10 * s) * (1 - t) + (u01 * (1 - s) + u11 * s) * t
+                        let v = (v00 * (1 - s) + v10 * s) * (1 - t) + (v01 * (1 - s) + v11 * s) * t
+                        let x = ((Int(u.rounded(.down)) % shownW) + shownW) % shownW
+                        let y = max(0, min(shownH - 1, Int(v.rounded(.down))))
+                        let (cx, cy) = coded(frame.turn, width: frame.width, height: frame.height, x: x, y: y)
+                        let at = cy * frame.rowBytes + 4 * cx
+                        sb += Int(bgra[at])
+                        sg += Int(bgra[at + 1])
+                        sr += Int(bgra[at + 2])
+                    }
+                }
+                let count = Float(n * n)
+                let at = oy * width + ox
+                if channelsFirst {
+                    out[at] = Float(sb) / count
+                    out[plane + at] = Float(sg) / count
+                    out[2 * plane + at] = Float(sr) / count
+                } else {
+                    out[3 * at] = Float(sb) / count
+                    out[3 * at + 1] = Float(sg) / count
+                    out[3 * at + 2] = Float(sr) / count
+                }
+            }
+        }
+    }
+
+    /// Where each pixel corner of `view` falls in the frame as shown, in pixels from its top-left
+    /// edge: `(width + 1) × (height + 1)` points, row by row.
+    private static func corners(_ view: Sphere.View, shownWidth: Int, shownHeight: Int) -> ([Double], [Double]) {
+        let columns = view.width + 1
+        var cu = [Double](repeating: 0, count: columns * (view.height + 1))
+        var cv = cu
+        for j in 0...view.height {
+            let b = -(Double(j) - 0.5 - view.centreY) / view.focal
+            for i in 0...view.width {
+                let a = (Double(i) - 0.5 - view.centreX) / view.focal
+                let d = view.forward + view.right * a + view.up * b
+                cu[j * columns + i] = (atan2(d.x, d.z) / Double.pi + 1) / 2 * Double(shownWidth)
+                cv[j * columns + i] = (0.5 - atan2(d.y, (d.x * d.x + d.z * d.z).squareRoot()) / Double.pi) * Double(shownHeight)
+            }
+        }
+        return (cu, cv)
+    }
+
     /// A BGRA frame already scaled to its fitted size, coded `width` × `height` and shown turned by `turn`.
     struct Frame {
         let bgra: UnsafeBufferPointer<UInt8>
@@ -183,6 +256,17 @@ public enum ColorFrames {
 
     /// Fill `out` from the frame shown at `timeUs`.
     public static func fill(url: URL, timeUs: Int64, layout: YoloxLayout, out: inout [Float]) throws -> Used {
+        try shown(url: url, timeUs: timeUs, size: { shownW, shownH in
+            Letterbox.fit(shownWidth: shownW, shownHeight: shownH, width: layout.width, height: layout.height)
+        }, body: { frame in
+            Letterbox.fill(frame, width: layout.width, height: layout.height, channelsFirst: layout.channelsFirst, out: &out)
+        })
+    }
+
+    /// Hands `body` the frame shown at `timeUs`, decoded at the size `size` gives for its size as
+    /// shown, while the decoder's buffer is held.
+    static func shown(url: URL, timeUs: Int64, size: (Int, Int) -> (width: Int, height: Int),
+                      body: (Letterbox.Frame) throws -> Void) throws -> Used {
         guard FileManager.default.fileExists(atPath: url.path) else { throw Unreadable("no such file") }
         let asset = AVURLAsset(url: url)
         guard let track = asset.tracks(withMediaType: .video).first else { throw Unreadable("no video track") }
@@ -191,8 +275,7 @@ public enum ColorFrames {
         let turn = Turn(track.preferredTransform)
         let codedW = Int(natural.width)
         let codedH = Int(natural.height)
-        let shown = Letterbox.fit(shownWidth: turn.isQuarter ? codedH : codedW, shownHeight: turn.isQuarter ? codedW : codedH,
-                                  width: layout.width, height: layout.height)
+        let shown = size(turn.isQuarter ? codedH : codedW, turn.isQuarter ? codedW : codedH)
         let scaledW = turn.isQuarter ? shown.height : shown.width
         let scaledH = turn.isQuarter ? shown.width : shown.height
 
@@ -209,13 +292,12 @@ public enum ColorFrames {
         let w = CVPixelBufferGetWidth(buffer)
         let h = CVPixelBufferGetHeight(buffer)
         let bytes = UnsafeBufferPointer(start: base.assumingMemoryBound(to: UInt8.self), count: rowBytes * h)
-        Letterbox.fill(Letterbox.Frame(bgra: bytes, width: w, height: h, rowBytes: rowBytes, turn: turn),
-                       width: layout.width, height: layout.height, channelsFirst: layout.channelsFirst, out: &out)
+        try body(Letterbox.Frame(bgra: bytes, width: w, height: h, rowBytes: rowBytes, turn: turn))
         return Used(timeUs: time, width: turn.isQuarter ? h : w, height: turn.isQuarter ? w : h)
     }
 
     private static func reader(_ asset: AVAsset, _ track: AVAssetTrack, fromUs: Int64, toUs: Int64, width: Int, height: Int)
-        throws -> (AVAssetReader, AVAssetReaderTrackOutput) {
+    throws -> (AVAssetReader, AVAssetReaderTrackOutput) {
         let reader: AVAssetReader
         do {
             reader = try AVAssetReader(asset: asset)
@@ -242,7 +324,7 @@ public enum ColorFrames {
     }
 
     private static func last(_ asset: AVAsset, _ track: AVAssetTrack, from: Int64, to: Int64, width: Int, height: Int)
-        throws -> (Int64, CVPixelBuffer)? {
+    throws -> (Int64, CVPixelBuffer)? {
         let (reader, output) = try reader(asset, track, fromUs: from, toUs: to, width: width, height: height)
         defer { reader.cancelReading() }
         var kept: (Int64, CVPixelBuffer)?
@@ -256,7 +338,7 @@ public enum ColorFrames {
     }
 
     private static func first(_ asset: AVAsset, _ track: AVAssetTrack, from: Int64, width: Int, height: Int)
-        throws -> (Int64, CVPixelBuffer)? {
+    throws -> (Int64, CVPixelBuffer)? {
         let (reader, output) = try reader(asset, track, fromUs: from, toUs: from + leadUs, width: width, height: height)
         defer { reader.cancelReading() }
         while let sample = output.copyNextSampleBuffer() {

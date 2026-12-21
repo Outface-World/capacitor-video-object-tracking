@@ -40,6 +40,34 @@ public struct TrackRequest: Equatable {
     public let threshold: Float
     /// `Int64.max` for no limit.
     public let maxGapUs: Int64
+    /// The video is equirectangular: `projection: 'equirectangular'`.
+    public let sphere: Bool
+
+    /// The one value of the `projection` option.
+    static let equirectangular = "equirectangular"
+    /// How far an equirectangular frame's width may be from twice its height, as a share of it.
+    static let shapeSlack = 0.01
+
+    /// Whether `projection` asks for an equirectangular video: absent or null for a flat one,
+    /// `equirectangular`, or refused as `invalid-options`.
+    static func projection(_ options: [String: Any]) throws -> Bool {
+        guard let value = present(options, "projection") else { return false }
+        guard let text = value as? String, text == equirectangular else {
+            throw Refusal.invalid("projection is not '\(equirectangular)'")
+        }
+        return true
+    }
+
+    /// Whether a frame of `shown` (width, height) is twice as wide as it is high, to within
+    /// `shapeSlack`; true when not known.
+    static func isEquirectangular(_ shown: (Int, Int)?) -> Bool {
+        guard let (width, height) = shown else { return true }
+        let twice = 2 * Double(height)
+        return twice > 0 && abs(Double(width) - twice) <= shapeSlack * twice
+    }
+
+    static let notEquirectangular = Refusal(code: "not-equirectangular",
+                                            message: "The video's frame is not twice as wide as it is high")
 
     /// The file `video` names: a `file://` URL or a path.
     public static func fileURL(_ video: String) -> URL {
@@ -68,7 +96,7 @@ public struct TrackRequest: Equatable {
     }
 
     /// The value at `key`, or nil if it is absent or null.
-    private static func present(_ from: [String: Any], _ key: String) -> Any? {
+    static func present(_ from: [String: Any], _ key: String) -> Any? {
         guard let value = from[key], !(value is NSNull) else { return nil }
         return value
     }
@@ -154,14 +182,16 @@ public struct TrackRequest: Equatable {
                               maxGapMs: try number(find, "maxGapMs", required: false, "findAgain.maxGapMs"))
     }
 
-    private static func subject(box: [Float]?, points: [Float]?, detected: [Float]?) throws -> TrackSubject {
+    private static func subject(box: [Float]?, points: [Float]?, detected: [Float]?, sphere: Bool) throws -> TrackSubject {
         let hasPoints = !(points ?? []).isEmpty
         let given = (box != nil ? 1 : 0) + (hasPoints ? 1 : 0) + (detected != nil ? 1 : 0)
         if given == 0 { throw Refusal(code: "no-subject", message: "Give a box, one to three points or a detection") }
         if given > 1 { throw Refusal(code: "box-and-points", message: "Give one of a box, points and a detection") }
         if let box = box ?? detected {
-            if !inside(box[0]) || !inside(box[1]) || !(box[2] > 0) || !(box[3] > 0)
-                || box[0] + box[2] > 1 + 1e-6 || box[1] + box[3] > 1 + 1e-6 {
+            // On an equirectangular frame a box may run on past the right edge onto the left.
+            let widest: Float = sphere ? 2 : 1
+            if !inside(box[0]) || !inside(box[1]) || !(box[2] > 0) || !(box[3] > 0) || box[2] > 1 + 1e-6
+                || box[0] + box[2] > widest + 1e-6 || box[1] + box[3] > 1 + 1e-6 {
                 throw Refusal(code: "position-outside-frame", message: "The box is not inside the frame")
             }
             return .box(x: box[0], y: box[1], width: box[2], height: box[3])
@@ -175,9 +205,10 @@ public struct TrackRequest: Equatable {
     }
 
     /// `durationMs`: the video's duration, milliseconds, or nil if it can't be opened. Asked only
-    /// once the video is known not to be a network URL. `models`: whether a model of this id is loaded.
-    public init(_ options: [String: Any], models: (String) -> Bool = { _ in false },
-                durationMs: (String) -> Double?) throws {
+    /// once the video is known not to be a network URL. `shownSize`: its frame as displayed,
+    /// asked only for an equirectangular track. `models`: whether a model of this id is loaded.
+    public init(_ options: [String: Any], models: (String) -> Bool = { _ in false }, durationMs: (String) -> Double?,
+                shownSize: (String) -> (Int, Int)? = { _ in nil }) throws {
         guard let video = options["video"] as? String, !video.isEmpty else { throw Refusal.invalid("video is required") }
         let startTimeMs = try Self.number(options, "startTimeMs", required: true, "startTimeMs") ?? 0
         var rangeStart: Double?
@@ -189,6 +220,7 @@ public struct TrackRequest: Equatable {
         }
         let given = try Self.subjects(options)
         let find = try Self.findAgain(options)
+        let sphere = try Self.projection(options)
 
         if let scheme = video.range(of: "://"), scheme.lowerBound > video.startIndex {
             let name = video[..<scheme.lowerBound].lowercased()
@@ -196,7 +228,7 @@ public struct TrackRequest: Equatable {
                 throw Refusal(code: "network-url", message: "video is a URL, not a file on the device")
             }
         }
-        subject = try Self.subject(box: given.box, points: given.points, detected: given.detected)
+        subject = try Self.subject(box: given.box, points: given.points, detected: given.detected, sphere: sphere)
 
         let duration = durationMs(video)
         let start = rangeStart ?? 0
@@ -208,6 +240,7 @@ public struct TrackRequest: Equatable {
         if start < 0 || duration.map({ start >= $0 || end > $0 + Self.endSlackMs }) ?? false {
             throw Refusal(code: "range-outside-video", message: "The range is not inside the video")
         }
+        if sphere && !Self.isEquirectangular(shownSize(video)) { throw Self.notEquirectangular }
         try find?.check(subject, models)
 
         self.video = video
@@ -219,5 +252,6 @@ public struct TrackRequest: Equatable {
         findAgainModelId = find?.modelId
         threshold = find?.threshold.map { Float($0) } ?? FindAgain.defaultThreshold
         maxGapUs = find?.maxGapMs.map { max(1, Self.microseconds($0)) } ?? Int64.max
+        self.sphere = sphere
     }
 }

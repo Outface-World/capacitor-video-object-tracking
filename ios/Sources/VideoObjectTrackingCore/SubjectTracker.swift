@@ -37,6 +37,28 @@ final class SubjectTracker {
     /// The box's follower; nil for points.
     private let box: SubjectBox?
 
+    /// A box by its centre and size, pixels at the tracking size. `aroundSubject`: a box with
+    /// background in its corners round a subject that fills its middle, which follows the subject
+    /// once one moves.
+    init(_ seed: FlowPyramid, boxAt cx: Float, _ cy: Float, width: Float, height: Float, aroundSubject: Bool) {
+        current = seed
+        isBox = true
+        position = []
+        alive = [true]
+        box = SubjectBox(cx: cx, cy: cy, w: width, h: height, aroundSubject: aroundSubject)
+        score = [1]
+    }
+
+    /// Points `[x0, y0, …]`, pixels at the tracking size.
+    init(_ seed: FlowPyramid, pixelPoints: [Float]) {
+        current = seed
+        isBox = false
+        position = pixelPoints
+        alive = Array(repeating: true, count: pixelPoints.count / 2)
+        box = nil
+        score = Array(repeating: 1, count: alive.count)
+    }
+
     /// A tracker on the start frame `seed` for `subject`.
     init(_ seed: FlowPyramid, _ subject: TrackSubject) {
         current = seed
@@ -62,6 +84,40 @@ final class SubjectTracker {
     var anyAlive: Bool { alive.contains(true) }
 
     func isAlive(_ i: Int) -> Bool { alive[i] }
+
+    /// The box's centre, or point `i`, pixels at the tracking size.
+    func centre(_ i: Int) -> (x: Float, y: Float) {
+        if let box = box { return (box.cx, box.cy) }
+        return (position[2 * i], position[2 * i + 1])
+    }
+
+    /// The box's size, pixels; zero for points.
+    var boxSize: (width: Float, height: Float) { (box?.w ?? 0, box?.h ?? 0) }
+
+    /// The frame it is on, drawn again in another view: every point it follows, and the box,
+    /// carried there by `map`, which takes and returns `[x0, y0, …]`. A point `map` sets to NaN is
+    /// lost. Nothing else it has learnt changes.
+    func move(_ map: ([Float]) -> [Float], redrawn: FlowPyramid) {
+        current = redrawn
+        if let box = box {
+            box.move(map)
+            return
+        }
+        let moved = map(position)
+        for i in alive.indices {
+            if moved[2 * i].isNaN || moved[2 * i + 1].isNaN {
+                alive[i] = false
+            } else {
+                position[2 * i] = moved[2 * i]
+                position[2 * i + 1] = moved[2 * i + 1]
+            }
+        }
+    }
+
+    /// For a box: its subject seen turned by `roll` radians from the way it was drawn (`SubjectBox.turn`).
+    func turnBox(_ roll: Double) {
+        box?.turn(roll)
+    }
 
     /// Whether there is anything to follow on the start frame: nil if there is, else what has nothing.
     func nothingToFollow() -> Nothing? {

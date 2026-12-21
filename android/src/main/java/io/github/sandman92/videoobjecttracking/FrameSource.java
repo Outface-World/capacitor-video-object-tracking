@@ -15,13 +15,15 @@ import java.util.PriorityQueue;
 
 /**
  * Decodes a video's frames for the tracker: brightness, and the colour planes for a track that
- * finds its subject again, {@link #SHORT_SIDE} on the short side, turned upright.
- * {@code docs/how-it-works.md} → "Frames".
+ * finds its subject again, {@link #SHORT_SIDE} on the short side ({@link #SPHERE_SHORT_SIDE} for
+ * an equirectangular video), turned upright. {@code docs/how-it-works.md} → "Frames".
  */
 final class FrameSource implements FrameReader {
 
     /** Short side of a tracking frame, pixels. A 1080p frame is 640 × 360. */
     static final int SHORT_SIDE = 360;
+    /** Short side of an equirectangular tracking frame: 4 pixels a degree, which the tracker's views are cut from. */
+    static final int SPHERE_SHORT_SIDE = 720;
 
     /** Past this long without the decoder taking or giving a buffer, give up on it. */
     static final long STALL_MS = 10_000;
@@ -72,11 +74,19 @@ final class FrameSource implements FrameReader {
 
     /** {@code video}: an absolute path, a {@code file://} URL or a {@code content://} URI. */
     FrameSource(Context context, String video) throws Unreadable {
-        this(context, video, false);
+        this(context, video, SHORT_SIDE, false);
     }
 
-    /** {@code colour}: hand over each frame's colour planes as well as its brightness. */
-    FrameSource(Context context, String video, boolean colour) throws Unreadable {
+    /** Frames {@code shortSide} pixels on their short side, at most. */
+    FrameSource(Context context, String video, int shortSide) throws Unreadable {
+        this(context, video, shortSide, false);
+    }
+
+    /**
+     * Frames {@code shortSide} pixels on their short side, at most. {@code colour}: hand over each
+     * frame's colour planes as well as its brightness.
+     */
+    FrameSource(Context context, String video, int shortSide, boolean colour) throws Unreadable {
         this.colour = colour;
         MediaCodec decoder = null;
         try {
@@ -100,7 +110,7 @@ final class FrameSource implements FrameReader {
             fileTags = ColorFrames.Tags.of(format);
             rotation = format.containsKey(MediaFormat.KEY_ROTATION) ? ((format.getInteger(MediaFormat.KEY_ROTATION) % 360) + 360) % 360 : 0;
             durationUs = format.containsKey(MediaFormat.KEY_DURATION) ? format.getLong(MediaFormat.KEY_DURATION) : 0;
-            float scale = Math.min(1f, (float) SHORT_SIDE / Math.min(width, height));
+            float scale = Math.min(1f, (float) shortSide / Math.min(width, height));
             scaledWidth = Math.max(1, Math.round(width * scale));
             scaledHeight = Math.max(1, Math.round(height * scale));
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);

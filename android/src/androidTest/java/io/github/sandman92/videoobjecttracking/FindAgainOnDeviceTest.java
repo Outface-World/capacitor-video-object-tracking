@@ -200,6 +200,7 @@ public class FindAgainOnDeviceTest {
         TrackRequest request = TrackRequest.parse(
             options,
             (video) -> VideoFile.durationMs(context(), video),
+            (video) -> VideoFile.shownSize(context(), video),
             (id) -> Models.get(id) != null
         );
         String id = jobs.add(request);

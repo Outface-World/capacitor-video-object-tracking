@@ -252,6 +252,7 @@ final class Models {
     /** {@code detect()} on {@code model}'s thread, once {@code request} has been accepted. */
     static JSONObject detect(Context context, Loaded model, DetectRequest request) throws Exception {
         ColorFrames.Frame frame = ColorFrames.at(context, request.video, request.timeUs);
+        if (request.sphere) return detectOnSphere(model, request, frame);
         Letterbox.fill(frame.yuv, model.layout.width, model.layout.height, model.layout.channelsFirst, model.input);
         model.runner.run(model.input, model.output);
         List<YoloxDecoder.Detection> detections = YoloxDecoder.decode(
@@ -305,6 +306,32 @@ final class Models {
             FindAgain.MIN_CONFIDENCE,
             YoloxDecoder.DEFAULT_MAX_RESULTS
         );
+    }
+
+    /** {@code detect()} on an equirectangular frame: the model runs on each of {@link SphereDetect#VIEWS}. */
+    private static JSONObject detectOnSphere(Loaded model, DetectRequest request, ColorFrames.Frame frame) throws Exception {
+        YoloxLayout layout = model.layout;
+        List<SphereDetect.Found> found = SphereDetect.detect(
+            SphereDetect.views(layout.width, layout.height),
+            (view) -> {
+                Letterbox.fillView(frame.yuv, view, layout.channelsFirst, model.input);
+                model.runner.run(model.input, model.output);
+                return YoloxDecoder.decode(
+                    model.output,
+                    layout,
+                    model.description.labels,
+                    view.width,
+                    view.height,
+                    request.keep,
+                    request.minConfidence,
+                    Integer.MAX_VALUE
+                );
+            },
+            request.maxResults
+        );
+        JSONArray list = new JSONArray();
+        for (SphereDetect.Found detection : found) list.put(detection.json());
+        return new JSONObject().put("timeMs", frame.timeUs / 1e3).put("detections", list);
     }
 
     /** {@code benchmark()} on {@code model}'s thread. */

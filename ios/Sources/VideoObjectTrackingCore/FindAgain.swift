@@ -1,7 +1,7 @@
 import Foundation
 
 /// Finding a lost subject again with a detector, for one track: the settings, the subject's label
-/// and look, which both sides share, and whether it is still on. `Follower` uses it on each side.
+/// and look, which both sides share, and whether it is still on. `TrackSide` uses it on each side.
 /// `FindAgain.java` is the same on Android. `docs/how-it-works.md` → "Finding a subject again".
 final class FindAgain {
     static let defaultThreshold: Float = 0.7

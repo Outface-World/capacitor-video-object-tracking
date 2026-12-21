@@ -47,9 +47,12 @@ enum Turn {
 }
 
 /// A video file's frames through `AVAssetReader`, scaled by the decoder to 360 px on the short
-/// side and turned the way the video is shown, with their colour for a track that finds again.
+/// side (720 px for an equirectangular video) and turned the way the video is shown, with their
+/// colour for a track that finds again.
 public final class VideoFrames: FrameReader {
-    static let shortSide = 360
+    public static let shortSide = 360
+    /// Short side of an equirectangular tracking frame: 4 pixels a degree, which the tracker's views are cut from.
+    public static let sphereShortSide = 720
     /// How much earlier than asked a read starts: a frame already showing when the reader's range
     /// begins comes stamped with the range's start, so it must fall before `fromUs` to be skipped.
     static let trimLeadUs: Int64 = 5_000
@@ -65,8 +68,9 @@ public final class VideoFrames: FrameReader {
     public var width: Int { turn == .right || turn == .left ? readHeight : readWidth }
     public var height: Int { turn == .right || turn == .left ? readWidth : readHeight }
 
-    /// `colour`: hand over each frame's colour as well as its brightness.
-    public init(url: URL, colour: Bool = false) throws {
+    /// Frames `shortSide` pixels on their short side, at most. `colour`: hand over each frame's
+    /// colour as well as its brightness.
+    public init(url: URL, shortSide: Int = VideoFrames.shortSide, colour: Bool = false) throws {
         self.colour = colour
         guard FileManager.default.fileExists(atPath: url.path) else { throw Unreadable("no such file") }
         asset = AVURLAsset(url: url)
@@ -75,12 +79,23 @@ public final class VideoFrames: FrameReader {
         let natural = video.naturalSize
         guard natural.width > 0, natural.height > 0 else { throw Unreadable("no frame size") }
         turn = Turn(video.preferredTransform)
-        let scale = min(1, CGFloat(Self.shortSide) / min(natural.width, natural.height))
+        let scale = min(1, CGFloat(shortSide) / min(natural.width, natural.height))
         // Even, for 4:2:0.
         readWidth = max(2, Int((natural.width * scale / 2).rounded()) * 2)
         readHeight = max(2, Int((natural.height * scale / 2).rounded()) * 2)
         let seconds = CMTimeGetSeconds(asset.duration)
         durationUs = seconds.isFinite && seconds > 0 ? Int64((seconds * 1e6).rounded()) : 0
+    }
+
+    /// The video's frame as displayed, (width, height) after its rotation; nil if `url` can't be
+    /// opened as video. Reads the file's header only.
+    public static func shownSize(_ url: URL) -> (Int, Int)? {
+        guard FileManager.default.fileExists(atPath: url.path),
+              let video = AVURLAsset(url: url).tracks(withMediaType: .video).first else { return nil }
+        let natural = video.naturalSize
+        guard natural.width > 0, natural.height > 0 else { return nil }
+        let (w, h) = (Int(natural.width.rounded()), Int(natural.height.rounded()))
+        return Turn(video.preferredTransform).isQuarter ? (h, w) : (w, h)
     }
 
     /// The video's duration, milliseconds; nil if `url` can't be opened as video.

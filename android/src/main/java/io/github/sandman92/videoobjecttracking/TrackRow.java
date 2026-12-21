@@ -19,26 +19,38 @@ final class TrackRow {
     final boolean[] tracked;
     /** 0–1; 0 when nothing is tracked. */
     final float confidence;
+    /**
+     * For an equirectangular track, {@code [yaw, pitch, fieldOfView]} in degrees: the direction
+     * of the subject's centre and the angle across the circle round it that holds the subject.
+     * Null for a flat track and on a {@code lost} row.
+     */
+    final double[] sphere;
     /** The first row after a gap: a box the detector found again. */
     final boolean recovered;
 
-    private TrackRow(long timeUs, boolean isBox, float[] values, boolean[] tracked, float confidence, boolean recovered) {
+    private TrackRow(long timeUs, boolean isBox, float[] values, boolean[] tracked, float confidence, double[] sphere, boolean recovered) {
         this.timeUs = timeUs;
         this.isBox = isBox;
         this.values = values;
         this.tracked = tracked;
         this.confidence = confidence;
+        this.sphere = sphere;
         this.recovered = recovered;
+    }
+
+    /** A row of an equirectangular track, {@code values} normalised to the equirectangular frame. */
+    static TrackRow sphere(long timeUs, boolean isBox, float[] values, boolean[] tracked, float confidence, double[] sphere) {
+        return new TrackRow(timeUs, isBox, values, tracked, confidence, sphere, false);
     }
 
     /** A box's {@code lost} row. */
     static TrackRow lost(long timeUs) {
-        return new TrackRow(timeUs, true, new float[4], new boolean[1], 0f, false);
+        return new TrackRow(timeUs, true, new float[4], new boolean[1], 0f, null, false);
     }
 
     /** A box found again at {@code box} ({@code [x, y, width, height]}, normalised), {@code likeness} its score. */
     static TrackRow recovered(long timeUs, float[] box, float likeness) {
-        return new TrackRow(timeUs, true, box.clone(), new boolean[] { true }, likeness, true);
+        return new TrackRow(timeUs, true, box.clone(), new boolean[] { true }, likeness, null, true);
     }
 
     /** The row for {@code tracker} as it stands on the frame at {@code timeUs}, {@code width × height} pixels. */
@@ -60,7 +72,7 @@ final class TrackRow {
                 values[2 * i + 1] = (tracker.y(i) + 0.5f) / height;
             }
         }
-        return new TrackRow(timeUs, tracker.isBox, values, tracked, tracker.anyAlive() ? tracker.confidence() : 0f, false);
+        return new TrackRow(timeUs, tracker.isBox, values, tracked, tracker.anyAlive() ? tracker.confidence() : 0f, null, false);
     }
 
     boolean anyTracked() {
@@ -89,6 +101,9 @@ final class TrackRow {
 
     /** Positions to a 100,000th of the frame. */
     private static final int SPACE_DIGITS = 5;
+
+    /** Directions and angles to a 1,000th of a degree. */
+    private static final int ANGLE_DIGITS = 3;
 
     /** Milliseconds, to the microsecond. */
     static void timeMs(StringBuilder out, long timeUs) {
@@ -131,6 +146,14 @@ final class TrackRow {
                 }
             }
             out.append(']');
+        }
+        if (any && sphere != null) {
+            out.append(",\"yaw\":");
+            number(out, sphere[0], ANGLE_DIGITS);
+            out.append(",\"pitch\":");
+            number(out, sphere[1], ANGLE_DIGITS);
+            out.append(",\"fieldOfView\":");
+            number(out, sphere[2], ANGLE_DIGITS);
         }
         out.append('}');
     }

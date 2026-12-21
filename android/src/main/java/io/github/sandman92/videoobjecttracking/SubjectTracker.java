@@ -42,7 +42,7 @@ final class SubjectTracker {
     /** The box's follower; null for points. */
     private final SubjectBox box;
 
-    private SubjectTracker(OpticalFlow.Pyramid seed, float[] position, boolean isBox, float w, float h) {
+    private SubjectTracker(OpticalFlow.Pyramid seed, float[] position, boolean isBox, float w, float h, boolean aroundSubject) {
         this.current = seed;
         this.position = position.clone();
         this.alive = new boolean[position.length / 2];
@@ -52,17 +52,22 @@ final class SubjectTracker {
         this.isBox = isBox;
         this.boxW = w;
         this.boxH = h;
-        this.box = isBox ? new SubjectBox(position[0], position[1], w, h) : null;
+        this.box = isBox ? new SubjectBox(position[0], position[1], w, h, aroundSubject) : null;
     }
 
     /** A box from its top-left corner, pixels at the tracking size. */
     static SubjectTracker forBox(OpticalFlow.Pyramid seed, float x, float y, float w, float h) {
-        return new SubjectTracker(seed, new float[] { x + w / 2, y + h / 2 }, true, w, h);
+        return new SubjectTracker(seed, new float[] { x + w / 2, y + h / 2 }, true, w, h, false);
+    }
+
+    /** A box with background in its corners round a subject that fills its middle, which follows the subject once one moves. */
+    static SubjectTracker forBoxAroundSubject(OpticalFlow.Pyramid seed, float x, float y, float w, float h) {
+        return new SubjectTracker(seed, new float[] { x + w / 2, y + h / 2 }, true, w, h, true);
     }
 
     /** Points {@code [x0, y0, …]}, pixels at the tracking size. */
     static SubjectTracker forPoints(OpticalFlow.Pyramid seed, float[] points) {
-        return new SubjectTracker(seed, points, false, 0, 0);
+        return new SubjectTracker(seed, points, false, 0, 0, false);
     }
 
     /**
@@ -105,11 +110,11 @@ final class SubjectTracker {
     }
 
     float boxWidth() {
-        return boxW;
+        return box.width();
     }
 
     float boxHeight() {
-        return boxH;
+        return box.height();
     }
 
     /** For a box: whether it was found to be mostly background and follows its subject alone. */
@@ -133,6 +138,37 @@ final class SubjectTracker {
 
     int count() {
         return alive.length;
+    }
+
+    /** Where each point {@code [x0, y0, …]} of one view falls in another, in place. */
+    interface PointMap {
+        void apply(float[] xy);
+    }
+
+    /**
+     * The frame it is on, drawn again in another view: every point it follows, and the box,
+     * carried there by {@code map}. A point {@code map} sets to NaN is lost. Nothing else it has learnt changes.
+     */
+    void move(PointMap map, OpticalFlow.Pyramid redrawn) {
+        current = redrawn;
+        if (isBox) {
+            box.move(map);
+            return;
+        }
+        float[] was = position.clone();
+        map.apply(position);
+        for (int i = 0; i < alive.length; i++) {
+            if (Float.isNaN(position[2 * i]) || Float.isNaN(position[2 * i + 1])) {
+                alive[i] = false;
+                position[2 * i] = was[2 * i];
+                position[2 * i + 1] = was[2 * i + 1];
+            }
+        }
+    }
+
+    /** For a box: its subject seen turned by {@code roll} radians from the way it was drawn ({@link SubjectBox#turn}). */
+    void turnBox(double roll) {
+        box.turn(roll);
     }
 
     /** Move on to {@code next}. Returns whether anything is still followed. */
