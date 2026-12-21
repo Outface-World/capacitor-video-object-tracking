@@ -166,8 +166,9 @@ final class SphereFindAgainTests: XCTestCase {
     }
 
     func testTheViewRoundAFollowedSubjectIsTwiceItsSizeWithinItsBounds() {
-        let chair = SphereDetect.near([0.99, 0.4167, 0.0512, 0.1667], width: 416, height: 416)
-        let region = Sphere.region(x: 0.99, y: 0.4167, width: 0.0512, height: 0.1667)
+        let box: [Float] = [0.99, 0.4167, 0.0512, 0.1667]
+        let chair = SphereDetect.near(box, width: 416, height: 416)
+        let region = Sphere.region(x: Double(box[0]), y: Double(box[1]), width: Double(box[2]), height: Double(box[3]))
         XCTAssertEqual(Sphere.angle(chair.ray(207.5, 207.5), region.centre), 0, accuracy: 1e-6, "pointed at the middle, across the edge")
         XCTAssertEqual(Self.fov(chair), 2 * region.sizeDeg, accuracy: 1e-6)
         XCTAssertEqual(Self.fov(SphereDetect.near([0.5, 0.5, 0.005, 0.01], width: 416, height: 416)), SphereDetect.nearMinDeg, accuracy: 1e-6)
