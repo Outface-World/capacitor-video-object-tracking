@@ -2,14 +2,26 @@ import Foundation
 @testable import VideoObjectTrackingCore
 
 /// A generated equirectangular scene: a textured card 30° high, as a camera at the centre of the
-/// sphere sees it, moving along a great circle whose highest point is 80° up, upright, over a
-/// textured background that stands still. The clips have no path this near a pole, so this draws
-/// one without a decoder. Android's `SphereScene.java` draws the same path.
+/// sphere sees it, over a textured background that stands still, moving along one of two paths
+/// the clips do not have, drawn without a decoder. Android's `SphereScene.java` draws the same paths.
 final class SphereScene: FrameReader {
+    enum Path {
+        /// Along a great circle whose highest point is 80° up, upright.
+        case nearPole
+        /// Along the horizon from 110° to 230° of yaw, past `coverYaw` and on across the edge,
+        /// with a dark patch of another look at `second` across the edge below the horizon.
+        case cover
+    }
+
     static let cardHeightDeg = 30.0
     static let cardAspect = 740.0 / 1220
     static let fps = 30.0
+    /// The sides of the striped cover over `.cover`, yaw in degrees, the frame's height.
+    static let coverYaw = (140.0, 172.0)
+    static let second = (yaw: 180.0, pitch: -40.0)
+    static let secondRadiusDeg = 10.0
 
+    let path: Path
     let width: Int
     let height: Int
     let frames: Int
@@ -21,7 +33,8 @@ final class SphereScene: FrameReader {
     private let directions: [Direction]
     private let ground: [UInt8]
 
-    init(width: Int = 1280, height: Int = 640, frames: Int = 91) {
+    init(_ path: Path = .nearPole, width: Int = 1280, height: Int = 640, frames: Int = 91) {
+        self.path = path
         self.width = width
         self.height = height
         self.frames = frames
@@ -37,7 +50,44 @@ final class SphereScene: FrameReader {
             }
         }
         self.directions = directions
-        ground = directions.map { UInt8(Self.background($0).rounded()) }
+        var ground = directions.map { UInt8(Self.background($0).rounded()) }
+        if path == .cover {
+            let second = Sphere.direction(yaw: Self.second.yaw, pitch: Self.second.pitch)
+            for y in 0..<height {
+                for x in 0..<width {
+                    if Self.covered(x, width) {
+                        ground[y * width + x] = (x + y) / 8 % 2 == 0 ? 150 : 110
+                    } else if Sphere.angle(directions[y * width + x], second) <= Self.secondRadiusDeg * Sphere.rad {
+                        ground[y * width + x] = UInt8((4 + 36 * Self.lattice(x, y, 7)).rounded())
+                    }
+                }
+            }
+        }
+        self.ground = ground
+    }
+
+    /// Whether the cover hides column `x` of a `.cover` frame `width` wide.
+    private static func covered(_ x: Int, _ width: Int) -> Bool {
+        var off = (Double(x) + 0.5) / Double(width) * 360 - 180 - coverYaw.0
+        off -= 360 * (off / 360).rounded(.down)
+        return off <= coverYaw.1 - coverYaw.0
+    }
+
+    /// How much of the card's width along the horizon the cover leaves in view on `frame`, 0 to 1.
+    func visible(_ frame: Int) -> Double {
+        if path != .cover { return 1 }
+        let half = atan(halfW) / Sphere.rad
+        var off = Sphere.yaw(centre(frame)) - Self.coverYaw.0
+        off -= 360 * (off / 360 + 0.5).rounded(.down)
+        let hidden = max(0, min(off + half, Self.coverYaw.1 - Self.coverYaw.0) - max(off - half, 0))
+        return 1 - hidden / (2 * half)
+    }
+
+    /// The dark patch's box, as fractions of the frame, running on past the right edge.
+    static var secondBox: [Float] {
+        let halfYaw = asin(sin(secondRadiusDeg * Sphere.rad) / cos(second.pitch * Sphere.rad)) / Sphere.rad
+        return [Float((second.yaw - halfYaw + 180) / 360), Float((90 - second.pitch - secondRadiusDeg) / 180),
+                Float(2 * halfYaw / 360), Float(2 * secondRadiusDeg / 180)]
     }
 
     func timeUs(_ frame: Int) -> Int64 {
@@ -46,6 +96,12 @@ final class SphereScene: FrameReader {
 
     /// The card's centre, up and right on `frame`.
     private func axes(_ frame: Int) -> (c: Direction, up: Direction, right: Direction) {
+        if path == .cover {
+            let yaw = 110 + 120 * Double(frame) / Double(frames - 1)
+            let c = Sphere.direction(yaw: yaw, pitch: 0)
+            let up = Sphere.direction(yaw: yaw, pitch: 90)
+            return (c, up, Sphere.cross(up, c))
+        }
         let a = (-45 + 90 * Double(frame) / Double(frames - 1)) * Sphere.rad
         let peak = Sphere.direction(yaw: 0, pitch: 80)
         let c = Sphere.unit(Direction(sin(a), cos(a) * peak.y, cos(a) * peak.z))!
@@ -98,7 +154,7 @@ final class SphereScene: FrameReader {
         let top = max(0, Int((90 - min(90, Sphere.pitch(k.c) + sizeDeg / 2 + 2)) / 180 * Double(height)) - 1)
         let bottom = min(height, Int((90 - (Sphere.pitch(k.c) - sizeDeg / 2 - 2)) / 180 * Double(height)) + 2)
         for y in top..<bottom {
-            for x in 0..<width where Sphere.dot(directions[y * width + x], k.c) >= reach {
+            for x in 0..<width where Sphere.dot(directions[y * width + x], k.c) >= reach && !(path == .cover && Self.covered(x, width)) {
                 var sum = 0.0
                 for j in 0..<2 {
                     for i in 0..<2 {

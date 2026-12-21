@@ -38,8 +38,10 @@ import org.junit.runner.RunWith;
  * WorkManager, on the cover clips: the chair lost behind the panel and found again within the
  * bounds asked, both ways; the armchair beside it never taken; the rows and the state streamed;
  * the model unloaded while the track runs; and a job run after its process ended, which loads
- * the model again or carries on without find-again. Skipped when {@code npm run models:fetch} has
- * not put the test model in {@code models/android/}.
+ * the model again or carries on without find-again; and on the equirectangular cover clips, the
+ * chair found again where it comes out across the left and right edge, and going back, with the
+ * armchair across the edge never taken. Skipped when {@code npm run models:fetch} has not put the
+ * test model in {@code models/android/}.
  */
 @RunWith(AndroidJUnit4.class)
 public class FindAgainOnDeviceTest {
@@ -182,6 +184,63 @@ public class FindAgainOnDeviceTest {
         static double timeMs(int frame) {
             return (frame * 1000.0) / 30;
         }
+    }
+
+    /** Where the chair is on each frame of an equirectangular cover clip, whether the panel hides all of it or none of it, and the armchair. */
+    private static final class SphereTruth {
+
+        final List<float[]> boxes = new ArrayList<>();
+        final List<Boolean> hidden = new ArrayList<>();
+        final List<Boolean> clear = new ArrayList<>();
+        final float[] second;
+
+        SphereTruth(JSONObject json) throws Exception {
+            JSONArray frames = json.getJSONArray("frames");
+            for (int i = 0; i < frames.length(); i++) {
+                JSONObject frame = frames.getJSONObject(i);
+                boxes.add(Truth.box(frame.getJSONObject("box")));
+                hidden.add(frame.getBoolean("hidden"));
+                clear.add(frame.getBoolean("clear"));
+            }
+            second = json.has("second") ? Truth.box(json.getJSONObject("second").getJSONObject("box")) : null;
+        }
+
+        int frame(double timeMs) {
+            return (int) Math.min(boxes.size() - 1, Math.round((timeMs * 30) / 1000));
+        }
+    }
+
+    /** Whether the centre of {@code row}'s box lies inside {@code truth}, a turn either way round included. */
+    private static boolean centreInsideOnSphere(JSONObject row, float[] truth) throws Exception {
+        if (!row.has("box")) return false;
+        float[] b = Truth.box(row.getJSONObject("box"));
+        float cx = b[0] + b[2] / 2;
+        float cy = b[1] + b[3] / 2;
+        if (cy < truth[1] || cy > truth[1] + truth[3]) return false;
+        for (int turn = -1; turn <= 1; turn++) if (cx + turn >= truth[0] && cx + turn <= truth[0] + truth[2]) return true;
+        return false;
+    }
+
+    /** The recovered row on the chair with its direction, and a tracked row 1 s on ({@code direction} 1 or -1) still on it. */
+    private static void foundOnTheChairOnSphere(JSONArray rows, SphereTruth truth, int direction) throws Exception {
+        JSONObject found = first(rows, "recovered");
+        double at = found.getDouble("timeMs");
+        assertTrue("recovered on the chair: " + found, centreInsideOnSphere(found, truth.boxes.get(truth.frame(at))));
+        assertTrue(found.getDouble("confidence") >= FindAgain.DEFAULT_THRESHOLD);
+        assertTrue("the recovered row has its direction: " + found, found.has("yaw") && found.has("fieldOfView"));
+        double later = at + 1000 * direction;
+        JSONObject after = null;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            if (after == null || Math.abs(row.getDouble("timeMs") - later) < Math.abs(after.getDouble("timeMs") - later)) after = row;
+        }
+        assertNotNull(after);
+        assertTrue(Math.abs(after.getDouble("timeMs") - later) < 40);
+        assertEquals("tracked", after.getString("state"));
+        assertTrue(
+            "on the chair 1 s later: " + after,
+            centreInsideOnSphere(after, truth.boxes.get(truth.frame(after.getDouble("timeMs"))))
+        );
     }
 
     private JSONObject boxRequest(File video, double startTimeMs, float[] box, String label, String modelId) throws Exception {
@@ -486,5 +545,65 @@ public class FindAgainOnDeviceTest {
             int rows = jobs.job(id).getJSONObject("path").getJSONArray("rows").length();
             Log.i(TAG, "cover.mp4, find-again " + (options.has("findAgain") ? "on" : "off") + ": " + seconds + " s, " + rows + " rows");
         }
+    }
+
+    @Test
+    public void onAnEquirectangularClipTheChairIsFoundAgainWhereItComesOutAcrossTheEdge() throws Exception {
+        Models.Loaded model = testModel();
+        SphereTruth truth = new SphereTruth(asset("edge-cover.json"));
+        File video = copy("edge-cover.mp4", "edge-cover.mp4");
+        String id = add(boxRequest(video, 0, truth.boxes.get(0), null, model.id).put("projection", "equirectangular"));
+        waitFor(id, "done");
+        JSONObject job = jobs.job(id);
+        assertEquals("chair", job.getString("label"));
+        assertEquals("{\"on\":true}", job.getJSONObject("findAgain").toString());
+        JSONArray rows = job.getJSONObject("path").getJSONArray("rows");
+        Log.i(TAG, "edge-cover forwards: lost " + first(rows, "lost") + ", recovered " + first(rows, "recovered"));
+        assertEquals(Arrays.asList("lost", "recovered"), notTracked(rows));
+        int hidden = truth.hidden.indexOf(true);
+        int clear = -1;
+        for (int f = hidden; f < truth.boxes.size() && clear < 0; f++) if (truth.clear.get(f)) clear = f;
+        float[] out = truth.boxes.get(clear);
+        assertTrue("the chair comes out from behind the panel across the edge", out[0] + out[2] > 1);
+        double lostAt = first(rows, "lost").getDouble("timeMs");
+        double foundAt = first(rows, "recovered").getDouble("timeMs");
+        assertTrue("lost within 0.5 s of hidden", lostAt <= Truth.timeMs(hidden) + 500);
+        assertTrue("found within 1 s of clear", foundAt <= Truth.timeMs(clear) + 1000);
+        for (int i = 0; i < rows.length(); i++) {
+            double t = rows.getJSONObject(i).getDouble("timeMs");
+            assertFalse("no rows across the gap", t > lostAt && t < foundAt);
+        }
+        foundOnTheChairOnSphere(rows, truth, 1);
+    }
+
+    @Test
+    public void onAnEquirectangularClipGoingBackTheArmchairAcrossTheEdgeIsNeverTaken() throws Exception {
+        Models.Loaded model = testModel();
+        SphereTruth truth = new SphereTruth(asset("edge-cover-pair.json"));
+        File video = copy("edge-cover-pair.mp4", "edge-cover-pair.mp4");
+        int start = 220;
+        String id = add(
+            boxRequest(video, Truth.timeMs(start), truth.boxes.get(start), "chair", model.id).put("projection", "equirectangular")
+        );
+        waitFor(id, "done");
+        JSONArray rows = jobs.job(id).getJSONObject("path").getJSONArray("rows");
+        Log.i(TAG, "edge-cover-pair backwards: recovered " + first(rows, "recovered") + ", lost " + first(rows, "lost"));
+        assertEquals(Arrays.asList("recovered", "lost"), notTracked(rows));
+        int hidden = truth.hidden.lastIndexOf(true);
+        int clear = -1;
+        for (int f = hidden; f >= 0 && clear < 0; f--) if (truth.clear.get(f)) clear = f;
+        assertTrue("lost within 0.5 s of hidden", first(rows, "lost").getDouble("timeMs") >= Truth.timeMs(hidden) - 500);
+        assertTrue("found within 1 s of clear", first(rows, "recovered").getDouble("timeMs") >= Truth.timeMs(clear) - 1000);
+        foundOnTheChairOnSphere(rows, truth, -1);
+        boolean across = false;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            assertFalse("never on the armchair: " + row, centreInsideOnSphere(row, truth.second));
+            if (row.getString("state").equals("tracked")) {
+                float[] b = Truth.box(row.getJSONObject("box"));
+                across |= b[0] + b[2] > 1;
+            }
+        }
+        assertTrue("followed across the edge before the panel", across);
     }
 }
