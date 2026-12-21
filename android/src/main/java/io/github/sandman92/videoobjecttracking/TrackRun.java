@@ -137,9 +137,9 @@ final class TrackRun {
         this.bufferBytes = bufferBytes;
     }
 
-    /** Find the subject again after it is lost. Only for a box on a flat video. */
+    /** Find the subject again after it is lost. Only for a box. */
     TrackRun findAgain(FindAgainSettings settings) {
-        findAgain = isBox && !sphere ? settings : null;
+        findAgain = isBox ? settings : null;
         return this;
     }
 
@@ -162,7 +162,7 @@ final class TrackRun {
         FindAgain find =
             findAgain == null
                 ? null
-                : new FindAgain(findAgain.detector, findAgain.label, findAgain.threshold, findAgain.maxGapUs, wire(listener));
+                : new FindAgain(findAgain.detector, findAgain.label, findAgain.threshold, findAgain.maxGapUs, sphere, wire(listener));
         if (find != null) find.start(seedFrame, coords);
         if (listener.stopped()) throw new Stopped();
         TrackPath path = new TrackPath(seedPts);

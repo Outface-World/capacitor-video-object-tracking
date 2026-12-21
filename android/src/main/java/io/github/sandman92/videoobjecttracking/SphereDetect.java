@@ -18,6 +18,8 @@ final class SphereDetect {
 
     /** Each view's angle across the model input's shorter side, degrees. */
     static final double VIEW_DEG = 110;
+    /** The narrowest view round a followed subject, degrees: a smaller subject is not enlarged further. */
+    static final double NEAR_MIN_DEG = 40;
     /**
      * Each view's yaw and pitch: six round the horizon, and four each at 60° above and below,
      * which see a subject standing upright there upright, and see the points overhead and
@@ -161,6 +163,17 @@ final class SphereDetect {
         List<Sphere.View> views = new ArrayList<>(VIEWS.length);
         for (double[] at : VIEWS) views.add(Sphere.View.look(at[0], at[1], width, height, VIEW_DEG));
         return views;
+    }
+
+    /**
+     * The view round a followed subject in {@code box} of the frame ({@code x + width} perhaps past
+     * 1): pointed at its middle and twice its size, from {@link #NEAR_MIN_DEG} to {@link #VIEW_DEG}.
+     * A subject in the middle of a view of {@link #VIEW_DEG} is drawn at its smallest.
+     */
+    static Sphere.View near(float[] box, int width, int height) {
+        Sphere.Region region = Sphere.region(box[0], box[1], box[2], box[3]);
+        double fov = Math.min(VIEW_DEG, Math.max(NEAR_MIN_DEG, 2 * region.sizeDeg));
+        return Sphere.View.look(region.centre, width, height, fov);
     }
 
     /**

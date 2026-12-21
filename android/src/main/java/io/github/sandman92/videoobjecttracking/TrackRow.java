@@ -53,6 +53,11 @@ final class TrackRow {
         return new TrackRow(timeUs, true, box.clone(), new boolean[] { true }, likeness, null, true);
     }
 
+    /** This row as the first after a gap, {@code likeness} its score. */
+    TrackRow recovered(float likeness) {
+        return new TrackRow(timeUs, isBox, values, tracked, likeness, sphere, true);
+    }
+
     /** The row for {@code tracker} as it stands on the frame at {@code timeUs}, {@code width × height} pixels. */
     static TrackRow of(SubjectTracker tracker, long timeUs, int width, int height) {
         int count = tracker.count();

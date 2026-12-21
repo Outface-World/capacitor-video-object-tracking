@@ -54,18 +54,18 @@ final class TrackSide {
         TrackRow row = follower.row(frame.timeUs);
         if (!on) return lose(row);
         if (finding() && due(frame.timeUs)) {
-            List<YoloxDecoder.Detection> found = find.detect(frame, find.label());
+            List<YoloxDecoder.Detection> found = find.detectNear(frame, row.values);
             if (found != null) {
                 YoloxDecoder.Detection there = null;
                 for (YoloxDecoder.Detection detection : found) {
-                    if (FindAgain.onBox(FindAgain.boxOf(detection), row.values)) {
+                    if (FindAgain.onBox(FindAgain.boxOf(detection), row.values, find.wraps)) {
                         there = detection;
                         break;
                     }
                 }
                 if (there != null) {
                     misses = 0;
-                    float[] look = Appearance.of(frame, FindAgain.boxOf(there));
+                    float[] look = find.look(frame, FindAgain.boxOf(there));
                     if (find.template.score(look) >= find.threshold) find.template.add(look);
                 } else if (++misses >= FindAgain.MISSES) {
                     return lose(TrackRow.lost(frame.timeUs));
@@ -103,7 +103,7 @@ final class TrackSide {
         float bestScore = find.threshold;
         for (YoloxDecoder.Detection detection : found) {
             if (!find.label().equals(detection.label)) continue;
-            float[] look = Appearance.of(frame, FindAgain.boxOf(detection));
+            float[] look = find.look(frame, FindAgain.boxOf(detection));
             float score = find.template.score(look);
             if (score >= bestScore) {
                 bestScore = score;
@@ -117,6 +117,8 @@ final class TrackSide {
         follower = next;
         misses = 0;
         find.template.add(bestLook);
+        // On the sphere the follower gives the row its direction and field of view.
+        if (find.wraps) return next.row(frame.timeUs).recovered(bestScore);
         return TrackRow.recovered(frame.timeUs, FindAgain.boxOf(best), bestScore);
     }
 

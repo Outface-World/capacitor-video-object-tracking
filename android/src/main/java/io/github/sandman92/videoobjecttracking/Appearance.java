@@ -21,6 +21,14 @@ final class Appearance {
      * to 0 where the half holds no sample.
      */
     static float[] of(LumaFrame frame, float[] box) {
+        return of(frame, box, false);
+    }
+
+    /**
+     * The same, on an equirectangular frame for {@code wraps}: a box that runs on past the right edge
+     * takes the rest of its samples from the left.
+     */
+    static float[] of(LumaFrame frame, float[] box, boolean wraps) {
         float[] look = new float[2 * BINS];
         int w = frame.width;
         int h = frame.height;
@@ -33,7 +41,8 @@ final class Appearance {
         float ry = box[3] / 2;
         if (!(rx > 0) || !(ry > 0)) return look;
         int k0 = Math.max(0, (int) Math.floor((box[0] * w) / 2));
-        int k1 = Math.min(cw - 1, (int) Math.ceil(((box[0] + box[2]) * w) / 2));
+        int k1 = (int) Math.ceil(((box[0] + box[2]) * w) / 2);
+        k1 = wraps ? Math.min(k0 + cw - 1, k1) : Math.min(cw - 1, k1);
         int j0 = Math.max(0, (int) Math.floor((box[1] * h) / 2));
         int j1 = Math.min(ch - 1, (int) Math.ceil(((box[1] + box[3]) * h) / 2));
         for (int j = j0; j <= j1; j++) {
@@ -46,8 +55,9 @@ final class Appearance {
                 float nx = ((2f * k + 1) / w - cx) / rx;
                 float r2 = nx * nx + ny * ny;
                 if (r2 >= 1) continue;
-                int x0 = Math.min(2 * k, w - 1);
-                int x1 = Math.min(2 * k + 1, w - 1);
+                int kk = k % cw;
+                int x0 = Math.min(2 * kk, w - 1);
+                int x1 = Math.min(2 * kk + 1, w - 1);
                 int luma =
                     ((frame.data[y0 * w + x0] & 0xff) +
                         (frame.data[y0 * w + x1] & 0xff) +
@@ -55,8 +65,8 @@ final class Appearance {
                         (frame.data[y1 * w + x1] & 0xff) +
                         2) /
                     4;
-                int u = frame.u == null ? 128 : frame.u[j * cw + k] & 0xff;
-                int v = frame.v == null ? 128 : frame.v[j * cw + k] & 0xff;
+                int u = frame.u == null ? 128 : frame.u[j * cw + kk] & 0xff;
+                int v = frame.v == null ? 128 : frame.v[j * cw + kk] & 0xff;
                 if (!full) {
                     luma = fullLuma(luma);
                     u = fullChroma(u);

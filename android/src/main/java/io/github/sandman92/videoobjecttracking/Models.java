@@ -11,9 +11,12 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -272,37 +275,104 @@ final class Models {
 
     /** The model as a track's detector: each run takes its turn on the model's thread with {@code detect()}'s. */
     static FindAgain.Detector detector(Loaded model) {
-        return (frame, label) -> {
-            Future<List<YoloxDecoder.Detection>> run = model.thread.submit(() -> detect(model, frame, label));
-            try {
-                return run.get();
-            } catch (InterruptedException stopped) {
-                run.cancel(true);
-                throw stopped;
-            } catch (ExecutionException failed) {
-                Throwable cause = failed.getCause();
-                throw cause instanceof Exception ? (Exception) cause : new Exception(cause);
+        return detector(model, false);
+    }
+
+    /**
+     * The same, for an equirectangular video for {@code sphere}: the model runs on each of
+     * {@link SphereDetect#VIEWS}, or on {@link SphereDetect#near} round a box.
+     */
+    static FindAgain.Detector detector(Loaded model, boolean sphere) {
+        if (!sphere) return (frame, label) -> onThread(model, () -> detect(model, frame, label));
+        return new FindAgain.Detector() {
+            @Override
+            public List<YoloxDecoder.Detection> detect(LumaFrame frame, String label) throws Exception {
+                List<Sphere.View> views = SphereDetect.views(model.layout.width, model.layout.height);
+                return onThread(model, () -> detectOnSphere(model, frame, label, views));
+            }
+
+            @Override
+            public List<YoloxDecoder.Detection> detectNear(LumaFrame frame, String label, float[] box) throws Exception {
+                Sphere.View view = SphereDetect.near(box, model.layout.width, model.layout.height);
+                return onThread(model, () -> detectOnSphere(model, frame, label, Collections.singletonList(view)));
             }
         };
+    }
+
+    /** {@code work} on the model's thread, waited for. */
+    private static List<YoloxDecoder.Detection> onThread(Loaded model, Callable<List<YoloxDecoder.Detection>> work) throws Exception {
+        Future<List<YoloxDecoder.Detection>> run = model.thread.submit(work);
+        try {
+            return run.get();
+        } catch (InterruptedException stopped) {
+            run.cancel(true);
+            throw stopped;
+        } catch (ExecutionException failed) {
+            Throwable cause = failed.getCause();
+            throw cause instanceof Exception ? (Exception) cause : new Exception(cause);
+        }
+    }
+
+    /** Which of the model's labels to keep: {@code label} alone, or every label for null. */
+    private static boolean[] keep(Loaded model, String label) {
+        if (label == null) return null;
+        String[] labels = model.description.labels;
+        boolean[] keep = new boolean[labels.length];
+        for (int i = 0; i < labels.length; i++) keep[i] = labels[i].equals(label);
+        return keep;
+    }
+
+    /**
+     * One equirectangular tracking frame through {@code model} on {@code views}, on its thread: each
+     * subject once, its box as fractions of the frame, running on past the right edge where it lies
+     * across it.
+     */
+    static List<YoloxDecoder.Detection> detectOnSphere(
+        Loaded model,
+        LumaFrame frame,
+        String label,
+        List<Sphere.View> views
+    ) throws Exception {
+        YoloxLayout layout = model.layout;
+        boolean[] keep = keep(model, label);
+        Letterbox.Yuv yuv = frame.yuv();
+        List<SphereDetect.Found> found = SphereDetect.detect(
+            views,
+            (view) -> {
+                Letterbox.fillView(yuv, view, layout.channelsFirst, model.input);
+                model.runner.run(model.input, model.output);
+                return YoloxDecoder.decode(
+                    model.output,
+                    layout,
+                    model.description.labels,
+                    view.width,
+                    view.height,
+                    keep,
+                    FindAgain.MIN_CONFIDENCE,
+                    Integer.MAX_VALUE
+                );
+            },
+            YoloxDecoder.DEFAULT_MAX_RESULTS
+        );
+        List<YoloxDecoder.Detection> out = new ArrayList<>(found.size());
+        for (SphereDetect.Found f : found) {
+            double x = f.box[0] - Math.floor(f.box[0]);
+            out.add(new YoloxDecoder.Detection(f.label, f.confidence, (float) x, (float) f.box[1], (float) f.box[2], (float) f.box[3]));
+        }
+        return out;
     }
 
     /** One tracking frame through {@code model}, on its thread: the detections of {@code label}, or of every label for null. */
     static List<YoloxDecoder.Detection> detect(Loaded model, LumaFrame frame, String label) throws Exception {
         Letterbox.fill(frame.yuv(), model.layout.width, model.layout.height, model.layout.channelsFirst, model.input);
         model.runner.run(model.input, model.output);
-        String[] labels = model.description.labels;
-        boolean[] keep = null;
-        if (label != null) {
-            keep = new boolean[labels.length];
-            for (int i = 0; i < labels.length; i++) keep[i] = labels[i].equals(label);
-        }
         return YoloxDecoder.decode(
             model.output,
             model.layout,
-            labels,
+            model.description.labels,
             frame.width,
             frame.height,
-            keep,
+            keep(model, label),
             FindAgain.MIN_CONFIDENCE,
             YoloxDecoder.DEFAULT_MAX_RESULTS
         );

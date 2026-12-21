@@ -211,7 +211,7 @@ public class TrackWorker extends Worker {
         if (finding) {
             track.findAgain(
                 new TrackRun.FindAgainSettings(
-                    Models.detector(model),
+                    Models.detector(model, sphere),
                     find.optString("label", null),
                     (float) find.optDouble("threshold", FindAgain.DEFAULT_THRESHOLD),
                     find.optLong("maxGapUs", Long.MAX_VALUE)
