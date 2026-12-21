@@ -61,7 +61,8 @@
     "models:check": "python3 tools/models.py check",
     "fixtures:object": "node test-fixtures/object/make-clips.mjs",
     "fixtures:cover": "node test-fixtures/object/make-cover-clips.mjs",
-    "fixtures:sphere": "node test-fixtures/sphere/make-clips.mjs"
+    "fixtures:sphere": "node test-fixtures/sphere/make-clips.mjs",
+    "fixtures:sphere-cover": "node test-fixtures/sphere/make-cover-clips.mjs"
   },
   "devDependencies": {
     "@capacitor/android": "^8.0.0",
