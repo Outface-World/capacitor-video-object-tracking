@@ -304,7 +304,7 @@ the right (yaw 90°), y up, z forward (yaw 0°). Frame positions are pixel centr
   background near a pole, where a box of the frame covers far more than its subject. A box as wide
   as the frame has no middle yaw: its middle is the mean of its area, the pole for a box that
   reaches the top or the bottom. In the view, the tracker follows the subject's own points and not
-  the picture across the whole box (`SubjectTracker.forBoxAroundSubject`), since the box may hold
+  the picture across the whole box (`SubjectTracker.forBoxAroundSubject` on Android, `SubjectTracker(…, aroundSubject: true)` on iOS), since the box may hold
   some background.
 - **Rows.** A row's box is the box of the frame round the tracked box's outline (`Sphere.frameBox`):
   across the edges it starts before 1 and runs past it, and over a pole it is the frame's width

@@ -18,13 +18,13 @@
 | `ios/Sources/VideoObjectTrackingCore/` | The iOS tracker, the `AVAssetReader` frame reader, the job queue, and the Core ML models and detection. No Capacitor import |
 | `ios/Sources/VideoObjectTrackingPlugin/` | The Capacitor bridge over the core |
 | `ios/CoreTests/` | A Swift package of symlinks that builds the core and its tests without Capacitor |
-| `test-vectors/` | Cases every platform runs: `refusals.json` (`track()`), `models.json` (`loadModel()`), `detect-refusals.json`, `yolox.json` (the decoder) and `sphere.json` (directions, views and boxes on the sphere). All three unit suites read them |
+| `test-vectors/` | Cases every platform runs: `refusals.json` (`track()`), `models.json` (`loadModel()`), `detect-refusals.json`, `yolox.json` (the decoder) and `sphere.json` (directions, views and boxes on the sphere). The JUnit and XCTest suites read them all; Vitest reads all but `sphere.json` |
 | `tools/` | `models.py`, which converts YOLOX checkpoints and fetches the test model, and its pinned requirements and tests |
 | `test-fixtures/object/` | The object clips for the model tests, made from one public-domain photograph by `make-clips.mjs` |
 | `test-fixtures/sphere/` | The equirectangular clips for the 360° tests, the same photograph on a card drawn over the sphere by `make-clips.mjs`, with the card's true direction in every frame |
 | `example-app/` | A Capacitor app that draws a streamed track over the playing video |
 | `scripts/` | `build-in-app.mjs` and `test-ios-simulator.mjs` |
-| `docs/how-it-works.md` | How the tracker, a run, the jobs, the models and detection work on each platform, and why |
+| `docs/how-it-works.md` | How the tracker, a run, the jobs, the models, detection and 360° video work on each platform, and why |
 
 Both platforms hold the same tracker, and `docs/how-it-works.md` describes it. A code comment
 holds a constraint in one to three lines; how the tracker works and why goes on that page. A change
@@ -40,10 +40,10 @@ to how a subject is followed, sampled or lost is made on both, with the same tes
 | `npm run lint` / `npm run fmt` | ESLint, Prettier (TypeScript and Java) and SwiftLint; `fmt` fixes what it can |
 | `npm run typecheck` | `tsc --noEmit` over the source and over the tests |
 | `npm test` | Vitest: the web stub, the shared test vectors against the API's reasons, and the package's declared versions and permissions |
-| `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, the job files, the order of a job's events, a run's standing, the refusals, and the model checks, letterbox, decoder and benchmark |
-| `npm run test:ios` | XCTest on the Mac (`swift test`): the same suites in Swift, plus the frame reader on generated video files and the models in `models/ios/` on the object clips |
+| `npm run test:android` | JUnit on the JVM: the tracker on generated frames, the run, the job files, the order of a job's events, a run's standing, the refusals, the model checks, letterbox, decoder and benchmark, and the 360° directions, views, following, detection and merging on generated equirectangular frames |
+| `npm run test:ios` | XCTest on the Mac (`swift test`): the same suites in Swift, plus the frame reader on generated video files and the models in `models/ios/` on the object clips and the 360° clips |
 | `npm run verify` | Builds each platform: `verify:ios` (`xcodebuild`), `verify:android` (`./gradlew clean build test`), `verify:web` |
-| `npm run test:android:device` | The instrumented tests on a connected device or emulator: generated video files through `MediaCodec`, jobs through WorkManager, and the models in `models/android/` on the object clips |
+| `npm run test:android:device` | The instrumented tests on a connected device or emulator: generated video files through `MediaCodec`, jobs through WorkManager, and the models in `models/android/` on the object clips, and 360° following and detection on the clips in `test-fixtures/sphere/` and the example app's `sphere.mp4` |
 | `npm run models:check` | Converts a stand-in model with YOLOX's tensors and no checkpoint, compares both files' output with PyTorch's (`tools/test_models.py`), and puts it in `models/` and the example app |
 | `npm run models:fetch` | Downloads, checks and converts the test model into `models/` and the example app |
 | `npm run models:convert -- …` | Converts a YOLOX checkpoint; the README's "Converting a model" has the options |
