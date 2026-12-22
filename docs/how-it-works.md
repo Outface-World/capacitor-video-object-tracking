@@ -238,7 +238,13 @@ process.
   says which runs started, and that start tracks.
 - **Long footage.** An ordinary worker gets about ten minutes. A track over more than
   `foregroundAfterSeconds` of footage promotes itself to WorkManager's foreground service first
-  (media processing from Android 15, data sync before), with a notification while it runs.
+  (media processing from Android 15, data sync before), with a notification while it runs. So
+  does any track with find-again on an equirectangular video (`TrackWorker.inForeground`): while
+  the subject is lost, the search runs the model on 14 views every 200 ms of video, so the
+  footage does not bound the time. An 8 s clip took about 490 s on the phone emulator of a loaded
+  host, and a backward job run as ordinary work was stopped for `timeout` at 11 min 52 s. Android
+  refuses the promotion to a job that starts with the app in the background, which then runs as
+  ordinary work and is stopped as any other.
 - **Access to a `content://` video.** Android ends the access a picker gave with the app's
   process. `TrackJobs.add` keeps it with `takePersistableUriPermission` where the URI offers
   that, and notes it in `<id>.access`. The access is given up when the last job that notes the

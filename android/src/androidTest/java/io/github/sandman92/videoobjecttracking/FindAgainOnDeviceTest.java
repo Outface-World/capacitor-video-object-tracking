@@ -7,6 +7,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
+import android.app.ActivityManager;
 import android.content.Context;
 import android.util.Log;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -40,7 +41,7 @@ import org.junit.runner.RunWith;
  * the model unloaded while the track runs; and a job run after its process ended, which loads
  * the model again or carries on without find-again; and on the equirectangular cover clips, the
  * chair found again where it comes out across the left and right edge, and going back, with the
- * armchair across the edge never taken. Skipped when {@code npm run models:fetch} has not put the
+ * armchair across the edge never taken, and such a track run as a foreground service. Skipped when {@code npm run models:fetch} has not put the
  * test model in {@code models/android/}.
  */
 @RunWith(AndroidJUnit4.class)
@@ -50,6 +51,11 @@ public class FindAgainOnDeviceTest {
     /** 20 s of known motion: a track that runs while a find-again job waits behind it. */
     private static final KnownMotion LONG = new KnownMotion(320, 180, 600, 30);
     private static File longClip;
+    /**
+     * A find-again track on an 8 s equirectangular clip, which searches 14 views while the chair is
+     * hidden: about 490 s on the phone emulator of a loaded host.
+     */
+    private static final long SPHERE_WAIT_MS = 1_200_000;
 
     private final List<String> sent = Collections.synchronizedList(new ArrayList<>());
     private final List<String> streamed = Collections.synchronizedList(new ArrayList<>());
@@ -70,6 +76,7 @@ public class FindAgainOnDeviceTest {
     public void startClean() throws Exception {
         WorkManager.getInstance(context()).cancelUniqueWork(TrackJobs.CHAIN).getResult().get();
         WorkManager.getInstance(context()).pruneWork().getResult().get();
+        TrackWorker.foregroundAfterSeconds = 60;
         jobs = new TrackJobs(context());
         TrackEvents.listen(
             new TrackEvents.Sink() {
@@ -268,7 +275,11 @@ public class FindAgainOnDeviceTest {
     }
 
     private void waitFor(String id, String state) throws Exception {
-        long until = System.currentTimeMillis() + 300_000;
+        waitFor(id, state, 300_000);
+    }
+
+    private void waitFor(String id, String state, long ms) throws Exception {
+        long until = System.currentTimeMillis() + ms;
         while (!state.equals(jobs.job(id).getString("state")) && System.currentTimeMillis() < until) Thread.sleep(50);
         assertEquals(state, jobs.job(id).getString("state"));
     }
@@ -553,7 +564,7 @@ public class FindAgainOnDeviceTest {
         SphereTruth truth = new SphereTruth(asset("edge-cover.json"));
         File video = copy("edge-cover.mp4", "edge-cover.mp4");
         String id = add(boxRequest(video, 0, truth.boxes.get(0), null, model.id).put("projection", "equirectangular"));
-        waitFor(id, "done");
+        waitFor(id, "done", SPHERE_WAIT_MS);
         JSONObject job = jobs.job(id);
         assertEquals("chair", job.getString("label"));
         assertEquals("{\"on\":true}", job.getJSONObject("findAgain").toString());
@@ -585,7 +596,7 @@ public class FindAgainOnDeviceTest {
         String id = add(
             boxRequest(video, Truth.timeMs(start), truth.boxes.get(start), "chair", model.id).put("projection", "equirectangular")
         );
-        waitFor(id, "done");
+        waitFor(id, "done", SPHERE_WAIT_MS);
         JSONArray rows = jobs.job(id).getJSONObject("path").getJSONArray("rows");
         Log.i(TAG, "edge-cover-pair backwards: recovered " + first(rows, "recovered") + ", lost " + first(rows, "lost"));
         assertEquals(Arrays.asList("recovered", "lost"), notTracked(rows));
@@ -605,5 +616,52 @@ public class FindAgainOnDeviceTest {
             }
         }
         assertTrue("followed across the edge before the panel", across);
+    }
+
+    private static boolean foreground() {
+        ActivityManager manager = context().getSystemService(ActivityManager.class);
+        for (ActivityManager.RunningServiceInfo service : manager.getRunningServices(Integer.MAX_VALUE)) {
+            if (service.foreground && service.service.getClassName().equals("androidx.work.impl.foreground.SystemForegroundService")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Polls job {@code id} to its end, and fails if the foreground service was ever up meanwhile. */
+    private void ordinaryWorkUntilDone(String id) throws Exception {
+        long until = System.currentTimeMillis() + 300_000;
+        while (!"done".equals(jobs.job(id).getString("state")) && System.currentTimeMillis() < until) {
+            assertFalse("ordinary work: " + jobs.job(id), foreground());
+            Thread.sleep(100);
+        }
+        assertEquals("done", jobs.job(id).getString("state"));
+    }
+
+    @Test
+    public void aFindAgainTrackOnAnEquirectangularClipUnderTheFootageLimitRunsAsAForegroundService() throws Exception {
+        Models.Loaded model = testModel();
+        SphereTruth sphere = new SphereTruth(asset("edge-cover.json"));
+        File sphereVideo = copy("edge-cover.mp4", "edge-cover.mp4");
+        Truth flat = new Truth(asset("cover.json"));
+        File flatVideo = copy("cover.mp4", "cover.mp4");
+        // Both clips are 8 s, under the 60 s limit.
+        JSONObject finding = boxRequest(sphereVideo, 0, sphere.boxes.get(0), null, model.id).put("projection", "equirectangular");
+        JSONObject notFinding = new JSONObject(finding.toString());
+        notFinding.remove("findAgain");
+        ordinaryWorkUntilDone(add(notFinding));
+        ordinaryWorkUntilDone(add(boxRequest(flatVideo, 0, flat.boxes.get(0), null, model.id)));
+
+        String id = add(finding);
+        waitFor(id, "running");
+        long until = System.currentTimeMillis() + 20_000;
+        while (!foreground() && System.currentTimeMillis() < until) Thread.sleep(50);
+        assertTrue("a foreground service while it runs", foreground());
+        assertEquals("running", jobs.job(id).getString("state"));
+        jobs.cancel(id);
+        waitFor(id, "cancelled");
+        until = System.currentTimeMillis() + 20_000;
+        while (foreground() && System.currentTimeMillis() < until) Thread.sleep(50);
+        assertFalse("no foreground service once it has ended", foreground());
     }
 }

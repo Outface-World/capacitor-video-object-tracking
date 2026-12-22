@@ -219,8 +219,8 @@ export interface TrackOptions {
   findAgain?: FindAgainOptions;
 
   /**
-   * Android only. The title of the notification shown while a track over more than a minute of
-   * video runs as a foreground service.
+   * Android only. The title of the notification shown while a track runs as a foreground service:
+   * one over more than a minute of video, or with find-again on an equirectangular video.
    *
    * @default "Tracking video"
    * @since 0.0.1

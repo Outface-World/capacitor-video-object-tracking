@@ -55,6 +55,15 @@ public class TrackWorker extends Worker {
     private static final int NOTIFICATION_ID = 7302;
     /** Past this much footage to track, run as a foreground service. The device tests lower it. */
     static volatile double foregroundAfterSeconds = 60;
+
+    /**
+     * Whether a track runs as a foreground service. Find-again on an equirectangular video searches
+     * many views per frame while the subject is lost, so its footage does not bound its time.
+     */
+    static boolean inForeground(double seconds, double after, boolean findsAgainOnSphere) {
+        return findsAgainOnSphere || seconds > after;
+    }
+
     /** Runs in all, the first included, before a track the system keeps stopping fails. */
     static final int MAX_ATTEMPTS = 3;
 
@@ -235,7 +244,7 @@ public class TrackWorker extends Worker {
 
                     @Override
                     public void started(double seconds) {
-                        if (seconds > foregroundAfterSeconds) goForeground(input.getString(KEY_TITLE));
+                        if (inForeground(seconds, foregroundAfterSeconds, finding && sphere)) goForeground(input.getString(KEY_TITLE));
                     }
 
                     @Override
