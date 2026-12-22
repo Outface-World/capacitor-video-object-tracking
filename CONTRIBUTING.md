@@ -98,7 +98,12 @@ A change to behaviour comes with a test that fails without it.
   track the cover clips with the test model and hold the path to the true boxes in
   `cover.json` and `cover-pair.json`. `FindAgainOnDeviceTest` also runs a job in a process after
   the one that took it, the model reloaded or gone, and logs how long the cover clip takes with
-  find-again on and off for the README's table, as `FindAgainModelTests` does on iOS.
+  find-again on and off for the README's table, as `FindAgainModelTests` does on iOS. On 360°
+  video the same tests track `test-fixtures/sphere/edge-cover.mp4` and `edge-cover-pair.mp4`, whose
+  chair comes out from behind the panel across the left and right edge, to the same bounds
+  (`FindAgainOnDeviceTest`, `SphereFindAgainModelTests`). Each of those jobs takes 4 to 8 minutes on
+  the Android phone emulator, and the device tests wait up to 20. `FindAgainOnDeviceTest` also
+  checks that such a track runs as a foreground service.
 - A change to how a model is checked or its output decoded is added to `test-vectors/` first,
   then made on both platforms.
 - A change to the sphere's geometry is added to `test-vectors/sphere.json` first, then made on

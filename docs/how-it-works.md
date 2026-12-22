@@ -500,3 +500,19 @@ and box in every frame. A box drawn on frame 0, 45 or 90 is followed through the
 every row within 3° of the card (`SphereOnDeviceTest`, `SphereTests`), and the test model finds the
 chair once on each path, also within 3°. On the Android emulator and on a Mac the rows are within
 2.1° and the detections within 2.3°.
+
+The equirectangular cover clips (`test-fixtures/sphere/make-cover-clips.mjs`) move the same chair
+along the horizon behind a striped panel and out of it across the left and right edge:
+`edge-cover.mp4` hides all of it from 2.97 s to 4.53 s, has it clear of the panel from 5.47 s and
+across the edge from 5.07 s to 5.93 s. `edge-cover-pair.mp4` adds the armchair, standing still across
+the edge below the horizon. `edge-cover.json` and `edge-cover-pair.json` give each frame's true box
+and whether the panel hides all of the chair or none of it. The model tests hold the path to the
+same bounds as on the flat cover clips, a box across the edge counted on the chair either way
+round, and going back from beyond the panel they hold that the chair is followed across the edge
+and the armchair never taken (`FindAgainOnDeviceTest`, `SphereFindAgainModelTests`). With the test
+model, going forwards both platforms lose the chair at 2.6 s. Android finds it again at 5.8 s
+across the edge (x 0.991, width 0.052, likeness 0.71), and iOS at 6.0 s just past it (x 0.0005,
+likeness 0.98): on iOS the chair's likeness across the edge is 0.59 to 0.64, under the 0.7
+threshold. Going back, both platforms find the chair again at 2.13 s and the armchair is never
+taken. On the Android phone emulator each job takes 4 to 8 minutes, as a foreground service from its
+start.
