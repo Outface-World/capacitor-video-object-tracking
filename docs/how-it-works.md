@@ -241,10 +241,9 @@ process.
   (media processing from Android 15, data sync before), with a notification while it runs. So
   does any track with find-again on an equirectangular video (`TrackWorker.inForeground`): while
   the subject is lost, the search runs the model on 14 views every 200 ms of video, so the
-  footage does not bound the time. An 8 s clip took about 490 s on the phone emulator of a loaded
-  host, and a backward job run as ordinary work was stopped for `timeout` at 11 min 52 s. Android
-  refuses the promotion to a job that starts with the app in the background, which then runs as
-  ordinary work and is stopped as any other.
+  footage does not bound the time ("The tests' footage" has the times). Android refuses the
+  promotion to a job that starts with the app in the background, which then runs as ordinary
+  work and is stopped as any other.
 - **Access to a `content://` video.** Android ends the access a picker gave with the app's
   process. `TrackJobs.add` keeps it with `takePersistableUriPermission` where the URI offers
   that, and notes it in `<id>.access`. The access is given up when the last job that notes the
@@ -515,4 +514,5 @@ across the edge (x 0.991, width 0.052, likeness 0.71), and iOS at 6.0 s just pas
 likeness 0.98): on iOS the chair's likeness across the edge is 0.59 to 0.64, under the 0.7
 threshold. Going back, both platforms find the chair again at 2.13 s and the armchair is never
 taken. On the Android phone emulator each job takes 4 to 8 minutes, as a foreground service from its
-start.
+start; run as ordinary work on a loaded host, the backward job was stopped for `timeout` at 11 min
+52 s and started again.

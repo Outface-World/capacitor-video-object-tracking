@@ -630,7 +630,7 @@ public class FindAgainOnDeviceTest {
 
     /** Polls job {@code id} to its end, and fails if the foreground service was ever up meanwhile. */
     private void ordinaryWorkUntilDone(String id) throws Exception {
-        long until = System.currentTimeMillis() + 300_000;
+        long until = System.currentTimeMillis() + SPHERE_WAIT_MS;
         while (!"done".equals(jobs.job(id).getString("state")) && System.currentTimeMillis() < until) {
             assertFalse("ordinary work: " + jobs.job(id), foreground());
             Thread.sleep(100);
