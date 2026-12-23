@@ -83,7 +83,9 @@ describe('the workflows', () => {
   it("run on GitHub's runners only", () => {
     const runners = [...`${ci}\n${release}`.matchAll(/runs-on: (\S+)/g)].map((m) => m[1]);
     expect(runners.length).toBeGreaterThan(0);
-    expect(runners.filter((runner) => runner !== 'ubuntu-latest' && runner !== 'macos-15')).toEqual([]);
+    expect(
+      runners.filter((runner) => runner !== 'ubuntu-latest' && runner !== 'macos-15' && runner !== 'macos-15-intel'),
+    ).toEqual([]);
   });
 
   it('check every pull request: build, lint, the three unit suites and both Capacitors on both platforms', () => {
