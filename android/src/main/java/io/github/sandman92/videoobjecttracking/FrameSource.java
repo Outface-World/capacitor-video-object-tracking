@@ -14,8 +14,9 @@ import java.nio.ByteBuffer;
 import java.util.PriorityQueue;
 
 /**
- * Decodes a video's frames for the tracker: brightness only, {@link #SHORT_SIDE} on the short side
- * ({@link #SPHERE_SHORT_SIDE} for an equirectangular video), turned upright. {@code docs/how-it-works.md} → "Frames".
+ * Decodes a video's frames for the tracker: brightness, and the colour planes for a track that
+ * finds its subject again, {@link #SHORT_SIDE} on the short side ({@link #SPHERE_SHORT_SIDE} for
+ * an equirectangular video), turned upright. {@code docs/how-it-works.md} → "Frames".
  */
 final class FrameSource implements FrameReader {
 
@@ -63,14 +64,30 @@ final class FrameSource implements FrameReader {
     /** Tracking frame size before turning upright. */
     private final int scaledWidth;
     private final int scaledHeight;
+    /** Whether frames carry their colour planes too. */
+    private final boolean colour;
+    private final int codedWidth;
+    private final int codedHeight;
+    private final ColorFrames.Tags fileTags;
+    /** The decoder's colour conversion, read from its output at the first frame. */
+    private Letterbox.Matrix matrix;
 
     /** {@code video}: an absolute path, a {@code file://} URL or a {@code content://} URI. */
     FrameSource(Context context, String video) throws Unreadable {
-        this(context, video, SHORT_SIDE);
+        this(context, video, SHORT_SIDE, false);
     }
 
     /** Frames {@code shortSide} pixels on their short side, at most. */
     FrameSource(Context context, String video, int shortSide) throws Unreadable {
+        this(context, video, shortSide, false);
+    }
+
+    /**
+     * Frames {@code shortSide} pixels on their short side, at most. {@code colour}: hand over each
+     * frame's colour planes as well as its brightness.
+     */
+    FrameSource(Context context, String video, int shortSide, boolean colour) throws Unreadable {
+        this.colour = colour;
         MediaCodec decoder = null;
         try {
             VideoFile.open(context, video, extractor);
@@ -88,6 +105,9 @@ final class FrameSource implements FrameReader {
             int width = format.getInteger(MediaFormat.KEY_WIDTH);
             int height = format.getInteger(MediaFormat.KEY_HEIGHT);
             if (width <= 0 || height <= 0) throw new Unreadable("no frame size");
+            codedWidth = width;
+            codedHeight = height;
+            fileTags = ColorFrames.Tags.of(format);
             rotation = format.containsKey(MediaFormat.KEY_ROTATION) ? ((format.getInteger(MediaFormat.KEY_ROTATION) % 360) + 360) % 360 : 0;
             durationUs = format.containsKey(MediaFormat.KEY_DURATION) ? format.getLong(MediaFormat.KEY_DURATION) : 0;
             float scale = Math.min(1f, (float) shortSide / Math.min(width, height));
@@ -231,7 +251,32 @@ final class FrameSource implements FrameReader {
             scaledWidth,
             scaledHeight
         );
-        return new LumaFrame(width(), height(), rotate(scaled, scaledWidth, scaledHeight, rotation), timeUs);
+        byte[] upright = rotate(scaled, scaledWidth, scaledHeight, rotation);
+        if (!colour) return new LumaFrame(width(), height(), upright, timeUs);
+        if (matrix == null) {
+            matrix = ColorFrames.matrix(ColorFrames.Tags.of(codec.getOutputFormat()), fileTags, codedWidth, codedHeight);
+        }
+        int cw = LumaFrame.chromaWidth(scaledWidth);
+        int ch = LumaFrame.chromaHeight(scaledHeight);
+        Image.Plane[] planes = image.getPlanes();
+        byte[][] uv = new byte[2][];
+        for (int p = 0; p < 2; p++) {
+            Image.Plane chroma = planes[p + 1];
+            byte[] small = downscale(
+                chroma.getBuffer(),
+                chroma.getRowStride(),
+                chroma.getPixelStride(),
+                wide ? 1 : 0,
+                crop.left / 2,
+                crop.top / 2,
+                (crop.right + 1) / 2,
+                (crop.bottom + 1) / 2,
+                cw,
+                ch
+            );
+            uv[p] = rotate(small, cw, ch, rotation);
+        }
+        return new LumaFrame(width(), height(), upright, timeUs, uv[0], uv[1], matrix);
     }
 
     /**

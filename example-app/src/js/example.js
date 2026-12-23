@@ -7,6 +7,7 @@ import { unzipSync } from 'fflate';
 import clipUrl from '../assets/clip.mp4?url';
 import sphereUrl from '../assets/sphere.mp4?url';
 import objectUrl from '../../../test-fixtures/object/object.mp4?url';
+import coverUrl from '../../../test-fixtures/object/cover.mp4?url';
 import { followView, viewAngle } from './follow.js';
 
 const HINT = 'Pause, then draw a box or tap up to three points, or load a model and detect.';
@@ -74,6 +75,7 @@ function release() {
   job = undefined;
   $('progress').value = 0;
   $('state').textContent = '';
+  $('find-again-state').textContent = '';
   say(HINT);
 }
 
@@ -82,6 +84,7 @@ function refresh() {
   $('track').disabled = !subject || !file || busy();
   $('detect').disabled = !model || !file || busy();
   $('benchmark').disabled = !model;
+  $('find-again').disabled = !model || busy();
   $('load').disabled = loading || !usable;
   $('pick-model').disabled = loading || !usable;
   $('cancel').disabled = !busy();
@@ -169,6 +172,7 @@ for (const [button, url, name, equirectangular] of [
   ['clip', clipUrl, 'generated-clip.mp4', false],
   ['sphere-clip', sphereUrl, 'sphere-clip.mp4', true],
   ['object', objectUrl, 'object-clip.mp4', false],
+  ['cover', coverUrl, 'cover-clip.mp4', false],
 ]) {
   $(button).addEventListener('click', async () => {
     try {
@@ -208,8 +212,10 @@ video.addEventListener('error', () => say('The WebView cannot play this file.', 
 // The model
 
 async function load(path, name) {
+  // A track already started with this model keeps it until the track ends.
   if (model) VideoObjectTracking.unloadModel({ modelId: model.modelId }).catch(() => {});
   model = undefined;
+  $('find-again').checked = false;
   found = undefined;
   for (const line of ['loaded', 'benchmarked', 'timed']) $(line).textContent = '';
   refresh();
@@ -381,6 +387,26 @@ for (const input of [...document.querySelectorAll('input[name="mode"]'), $('sphe
 
 // The track
 
+/**
+ * The `findAgain` option when the switch is on, or undefined. Points cannot be found again, so a
+ * points track goes without it.
+ */
+function findAgainOption() {
+  if (!$('find-again').checked || !model || subject?.points) return undefined;
+  const option = { modelId: model.modelId };
+  if ($('threshold').value !== '') option.threshold = Number($('threshold').value);
+  if ($('max-gap').value !== '') option.maxGapMs = Number($('max-gap').value) * 1000;
+  return option;
+}
+
+/** Says whether the job finds its subject again, and why not once it has stopped. */
+function showFindAgain(state) {
+  if (!state) return;
+  $('find-again-state').textContent = state.on
+    ? 'Find again is on.'
+    : `Find again is off (${state.off}): ${state.message}`;
+}
+
 /** Tracks the subject from `startTimeMs`: the paused frame's time, or the time `detect()` gave. */
 async function startTrack(startTimeMs) {
   video.pause();
@@ -388,14 +414,17 @@ async function startTrack(startTimeMs) {
   release();
   const started = performance.now();
   try {
+    const findAgain = findAgainOption();
     const { jobId } = await VideoObjectTracking.track({
       video: file,
       startTimeMs,
       stream: true,
       ...projection(),
       ...subject,
+      findAgain,
     });
     job = { id: jobId, run: 0, started, state: 'queued', rows: [] };
+    $('find-again-state').textContent = findAgain ? 'Find again is on.' : '';
     $('progress').value = 0;
     $('state').textContent = 'queued';
     say('Tracking. Play the video to watch it.');
@@ -433,10 +462,11 @@ VideoObjectTracking.addListener('trackRows', (event) => {
 });
 
 /** Shows a job's state, from a `trackProgress` event or from `getJob()`. */
-async function settle({ state, progress, failure, path, label }) {
+async function settle({ state, progress, failure, path, label, findAgain }) {
   const settling = job;
   const ended = !busy();
   settling.state = state;
+  showFindAgain(findAgain);
   $('progress').value = progress;
   $('state').textContent = state === 'running' ? `${Math.round(progress * 100)} %` : state;
   if (state === 'done') {
@@ -448,7 +478,9 @@ async function settle({ state, progress, failure, path, label }) {
     if (!ended) {
       const what = answer.label ? `${answer.label} tracked` : 'Tracked';
       const took = ((performance.now() - settling.started) / 1000).toFixed(1);
-      say(`${what} in ${took} s (${settling.rows.length} rows).`);
+      const found = settling.rows.filter((row) => row.state === 'recovered').length;
+      const again = found ? `, found again ${found === 1 ? 'once' : `${found} times`}` : '';
+      say(`${what} in ${took} s (${settling.rows.length} rows${again}).`);
     }
   } else if (state === 'failed') {
     say(failure?.message ?? 'The track failed.', true);
@@ -474,7 +506,10 @@ document.addEventListener('visibilitychange', async () => {
 
 // The overlay
 
-/** The row for a time: the last one at or before it, if that is within a tenth of a second. */
+/**
+ * The row for a time: the last one at or before it, if that is within a tenth of a second. A
+ * frame in the gap between a `lost` row and a `recovered` row has none, so nothing is drawn there.
+ */
 function rowAt(timeMs) {
   const rows = job?.rows ?? [];
   let low = 0;
@@ -549,7 +584,7 @@ function draw() {
     line = found.detections.map((d) => `${d.label}: ${direction(d)}`).join('; ');
   if ($('direction').textContent !== line) $('direction').textContent = line;
   if (follow && sphere()) follow(facing);
-  if (row?.box) drawBox(row.box, '#ffd60a');
+  if (row?.box) drawBox(row.box, row.state === 'recovered' ? '#34c759' : '#ffd60a');
   for (const point of row?.points ?? []) if (point.state !== 'lost') drawPoint(point, '#ffd60a');
   // What was drawn by hand shows until rows cover this frame.
   if (!row && !job?.rows.length) {
@@ -580,6 +615,6 @@ if (available) {
   $('device').textContent = describe(await VideoObjectTracking.deviceInfo());
 } else {
   usable = false;
-  for (const id of ['pick', 'clip', 'sphere-clip', 'object', 'load', 'pick-model']) $(id).disabled = true;
+  for (const id of ['pick', 'clip', 'sphere-clip', 'object', 'cover', 'load', 'pick-model']) $(id).disabled = true;
   say('The plugin runs on Android and iOS only.', true);
 }

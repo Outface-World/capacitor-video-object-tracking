@@ -37,13 +37,14 @@ public class VideoObjectTrackingPlugin extends Plugin {
         jobs = new TrackJobs(getContext());
         sink = new TrackEvents.Sink() {
             @Override
-            public void progress(String id, String state, double progress, String failureJson) {
+            public void progress(String id, String state, double progress, String failureJson, String findAgainJson) {
                 try {
                     JSObject event = new JSObject();
                     event.put("jobId", id);
                     event.put("state", state);
                     event.put("progress", progress);
                     if (failureJson != null) event.put("failure", new JSObject(failureJson));
+                    if (findAgainJson != null) event.put("findAgain", new JSObject(findAgainJson));
                     notifyListeners("trackProgress", event);
                 } catch (JSONException impossible) {
                     Log.w(TAG, "track " + id + ": unreadable failure", impossible);
@@ -93,7 +94,8 @@ public class VideoObjectTrackingPlugin extends Plugin {
                 request = TrackRequest.parse(
                     call.getData(),
                     (video) -> VideoFile.durationMs(context, video),
-                    (video) -> VideoFile.shownSize(context, video)
+                    (video) -> VideoFile.shownSize(context, video),
+                    (modelId) -> Models.get(modelId) != null
                 );
             } catch (TrackRequest.Refusal refusal) {
                 call.reject(refusal.getMessage(), refusal.code);
@@ -103,6 +105,8 @@ public class VideoObjectTrackingPlugin extends Plugin {
                 JSObject result = new JSObject();
                 result.put("jobId", jobs.add(request));
                 call.resolve(result);
+            } catch (TrackRequest.Refusal refusal) {
+                call.reject(refusal.getMessage(), refusal.code);
             } catch (Exception error) {
                 call.reject("The track could not be started: " + error.getMessage(), error);
             }
@@ -174,17 +178,8 @@ public class VideoObjectTrackingPlugin extends Plugin {
             call.reject("modelId is required", "invalid-options");
             return;
         }
-        Models.Loaded model = Models.remove(id);
-        if (model == null) {
-            call.reject("No model " + id + " is loaded", "unknown-model");
-            return;
-        }
-        // After the calls already made on it.
-        model.thread.execute(() -> {
-            model.runner.close();
-            call.resolve();
-        });
-        model.thread.shutdown();
+        // Resolved after the calls already made on it; closed then, or when the last track holding it ends.
+        if (Models.unload(id, call::resolve) == null) call.reject("No model " + id + " is loaded", "unknown-model");
     }
 
     @PluginMethod

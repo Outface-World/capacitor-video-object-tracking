@@ -7,54 +7,17 @@ import os
 public final class TrackJobs {
     /// Where a job's events go. Called on one serial queue, in the order they happened.
     public struct Events {
-        /// `state`: `queued`, `running`, `done`, `failed` or `cancelled`.
-        public var progress: (_ id: String, _ state: String, _ progress: Double, _ failure: TrackFailure?) -> Void
+        /// `state`: `queued`, `running`, `done`, `failed` or `cancelled`. `findAgain`: the API's
+        /// `FindAgainState`, on `running` events of a track asked for with find-again; else nil.
+        public var progress: (_ id: String, _ state: String, _ progress: Double, _ failure: TrackFailure?,
+                              _ findAgain: [String: Any]?) -> Void
         /// `run`: 1 for the job's first run, one more each time it starts again.
         public var rows: (_ id: String, _ run: Int, _ forward: Bool, _ rows: [TrackRow]) -> Void
 
-        public init(progress: @escaping (String, String, Double, TrackFailure?) -> Void,
+        public init(progress: @escaping (String, String, Double, TrackFailure?, [String: Any]?) -> Void,
                     rows: @escaping (String, Int, Bool, [TrackRow]) -> Void) {
             self.progress = progress
             self.rows = rows
-        }
-    }
-
-    private enum State {
-        case queued
-        case running
-        case done(TrackPath)
-        case failed(TrackFailure)
-        case cancelled
-
-        var name: String {
-            switch self {
-            case .queued: return "queued"
-            case .running: return "running"
-            case .done: return "done"
-            case .failed: return "failed"
-            case .cancelled: return "cancelled"
-            }
-        }
-
-        var isWaitingOrRunning: Bool {
-            switch self {
-            case .queued, .running: return true
-            default: return false
-            }
-        }
-    }
-
-    private final class Job {
-        let request: TrackRequest
-        var state: State = .queued
-        var progress = 0.0
-        /// Bumped each time it starts or is stopped, so a stopped run's late answer is ignored.
-        var generation = 0
-        var runs = 0
-        var reportedAt = Date.distantPast
-
-        init(_ request: TrackRequest) {
-            self.request = request
         }
     }
 
@@ -72,12 +35,12 @@ public final class TrackJobs {
     /// The start-frame checks: not behind `tracks`, and one at a time, since each holds a decoder beside the running track's.
     private let checks = DispatchQueue(label: "video-object-tracking.checks", qos: .userInitiated)
     private let delivery = DispatchQueue(label: "video-object-tracking.events", qos: .userInitiated)
-    private let open: (TrackRequest) throws -> FrameReader
+    private let open: (TrackRequest, Bool) throws -> FrameReader
     private let events: Events
 
-    /// `open`: the frames of a request's video; a file's by default.
-    public init(events: Events, open: @escaping (TrackRequest) throws -> FrameReader = {
-        try VideoFrames(url: $0.url, shortSide: $0.sphere ? VideoFrames.sphereShortSide : VideoFrames.shortSide)
+    /// `open`: the frames of a request's video, in colour for true; a file's by default.
+    public init(events: Events, open: @escaping (TrackRequest, Bool) throws -> FrameReader = {
+        try VideoFrames(url: $0.url, shortSide: $0.sphere ? VideoFrames.sphereShortSide : VideoFrames.shortSide, colour: $1)
     }) {
         self.events = events
         self.open = open
@@ -85,11 +48,17 @@ public final class TrackJobs {
 
     // MARK: - The API's calls
 
-    /// Queue a track. Returns its job id.
-    public func add(_ request: TrackRequest) -> String {
+    /// Queue a track. Returns its job id. `model`: the model of `request.findAgainModelId`, which
+    /// the job holds until it ends.
+    public func add(_ request: TrackRequest, model: Models.Loaded? = nil) -> String {
+        add(request, detector: model.map { Models.detector($0, sphere: request.sphere) })
+    }
+
+    /// Queue a track that finds its subject again with `detector`.
+    func add(_ request: TrackRequest, detector: FindAgain.Detector?) -> String {
         let id = UUID().uuidString.lowercased()
         lock.lock()
-        jobs[id] = Job(request)
+        jobs[id] = Job(request, detector: request.findAgainModelId == nil ? nil : detector)
         order.append(id)
         lock.unlock()
         send(id, "queued", 0)
@@ -105,10 +74,12 @@ public final class TrackJobs {
         let job = jobs[id]
         let state = job?.state
         let progress = job?.progress ?? 0
-        let label = job?.request.label
+        let label = job?.label
+        let findAgain = job?.findAgain
         lock.unlock()
         var result: [String: Any] = ["jobId": id, "state": state?.name ?? "unknown", "progress": 0.0]
         if let label = label { result["label"] = label }
+        if let findAgain = findAgain { result["findAgain"] = findAgain }
         switch state {
         case .running:
             result["progress"] = progress
@@ -133,6 +104,7 @@ public final class TrackJobs {
         }
         guard job.state.isWaitingOrRunning else {
             jobs[id] = nil
+            job.release()
             lock.unlock()
             return
         }
@@ -167,6 +139,7 @@ public final class TrackJobs {
         job.state = state
         job.progress = 0
         job.generation += 1
+        job.release()
         order.removeAll { $0 == id }
         if running == id { running = nil }
     }
@@ -201,9 +174,13 @@ public final class TrackJobs {
         pump()
     }
 
-    private func run(_ request: TrackRequest) -> TrackRun {
-        TrackRun(open: { [open] in try open(request) }, subject: request.subject, seedUs: request.startTimeUs,
-                 startUs: request.rangeStartUs, endUs: request.rangeEndUs, sphere: request.sphere)
+    private func run(_ request: TrackRequest, detector: FindAgain.Detector? = nil) -> TrackRun {
+        let settings = detector.map {
+            TrackRun.FindAgainSettings(detector: $0, label: request.label, threshold: request.threshold, maxGapUs: request.maxGapUs)
+        }
+        let colour = settings != nil
+        return TrackRun(open: { [open] in try open(request, colour) }, subject: request.subject, seedUs: request.startTimeUs,
+                        startUs: request.rangeStartUs, endUs: request.rangeEndUs, sphere: request.sphere, findAgain: settings)
     }
 
     /// Start the next queued track, if none is running and the app is in the foreground.
@@ -224,14 +201,19 @@ public final class TrackJobs {
         let generation = job.generation
         let runNumber = job.runs
         let request = job.request
+        // Off stays off when the job starts again.
+        let detector = job.off == nil ? job.detector : nil
+        let findAgain = job.findAgain
         lock.unlock()
-        send(id, "running", 0)
+        send(id, "running", 0, findAgain: findAgain)
 
         tracks.async { [weak self] in
             guard let self = self else { return }
             var listener = TrackRun.Listener()
             listener.stopped = { [weak self] in self?.isStale(id, generation) ?? true }
             listener.progress = { [weak self] in self?.setProgress(id, generation, $0) }
+            listener.label = { [weak self] in self?.noteLabel(id, generation, $0) }
+            listener.findAgainOff = { [weak self] in self?.turnOff(id, generation, $0, $1) }
             if request.stream {
                 listener.rows = { [weak self] forward, rows in
                     self?.deliver(id, generation) { $0.rows(id, runNumber, forward, rows) }
@@ -239,7 +221,7 @@ public final class TrackJobs {
             }
             let outcome: State?
             do {
-                outcome = .done(try self.run(request).run(listener))
+                outcome = .done(try self.run(request, detector: detector).run(listener))
             } catch is TrackStopped {
                 outcome = nil
             } catch let failure as TrackFailure {
@@ -266,11 +248,37 @@ public final class TrackJobs {
         }
         job.progress = max(0, min(1, value))
         let progress = job.progress
+        let findAgain = job.findAgain
         let now = Date()
         let due = now.timeIntervalSince(job.reportedAt) >= Self.progressEvery
         if due { job.reportedAt = now }
         lock.unlock()
-        if due { deliver(id, generation) { $0.progress(id, "running", progress, nil) } }
+        if due { deliver(id, generation) { $0.progress(id, "running", progress, nil, findAgain) } }
+    }
+
+    /// The label the start frame gave a drawn box, from the job's current run.
+    private func noteLabel(_ id: String, _ generation: Int, _ label: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let job = jobs[id], job.generation == generation else { return }
+        job.label = label
+    }
+
+    /// Find-again is off for the rest of the job: kept, said in the next progress event, and the model let go.
+    private func turnOff(_ id: String, _ generation: Int, _ reason: String, _ message: String) {
+        lock.lock()
+        guard let job = jobs[id], job.generation == generation, job.off == nil else {
+            lock.unlock()
+            return
+        }
+        job.off = (reason, message)
+        job.release()
+        let progress = job.progress
+        let findAgain = job.findAgain
+        job.reportedAt = Date()
+        lock.unlock()
+        Self.logger.warning("track \(id, privacy: .public): find-again is off: \(reason, privacy: .public): \(message)")
+        deliver(id, generation) { $0.progress(id, "running", progress, nil, findAgain) }
     }
 
     private func finish(_ id: String, _ generation: Int, _ outcome: State?) {
@@ -283,7 +291,10 @@ public final class TrackJobs {
         let state = outcome ?? .queued
         job.state = state
         job.progress = 0
-        if outcome != nil { order.removeAll { $0 == id } }
+        if outcome != nil {
+            order.removeAll { $0 == id }
+            job.release()
+        }
         if running == id { running = nil }
         lock.unlock()
         switch state {
@@ -300,8 +311,9 @@ public final class TrackJobs {
 
     // MARK: - Events
 
-    private func send(_ id: String, _ state: String, _ progress: Double, _ failure: TrackFailure? = nil) {
-        delivery.async { [events] in events.progress(id, state, progress, failure) }
+    private func send(_ id: String, _ state: String, _ progress: Double, _ failure: TrackFailure? = nil,
+                      findAgain: [String: Any]? = nil) {
+        delivery.async { [events] in events.progress(id, state, progress, failure, findAgain) }
     }
 
     /// An event of one run: dropped if that run has been stopped by the time it is delivered.
@@ -318,5 +330,69 @@ public final class TrackJobs {
     private static func log(_ id: String, _ failure: TrackFailure) {
         let point = failure.point.map { " (point \($0))" } ?? ""
         logger.error("track \(id, privacy: .public) failed: \(failure.reason, privacy: .public)\(point, privacy: .public): \(failure.message)")
+    }
+}
+
+extension TrackJobs {
+    private enum State {
+        case queued
+        case running
+        case done(TrackPath)
+        case failed(TrackFailure)
+        case cancelled
+
+        var name: String {
+            switch self {
+            case .queued: return "queued"
+            case .running: return "running"
+            case .done: return "done"
+            case .failed: return "failed"
+            case .cancelled: return "cancelled"
+            }
+        }
+
+        var isWaitingOrRunning: Bool {
+            switch self {
+            case .queued, .running: return true
+            default: return false
+            }
+        }
+    }
+
+    private final class Job {
+        let request: TrackRequest
+        var state: State = .queued
+        var progress = 0.0
+        /// Bumped each time it starts or is stopped, so a stopped run's late answer is ignored.
+        var generation = 0
+        var runs = 0
+        var reportedAt = Date.distantPast
+        /// The request's label, or the one the start frame gave a drawn box.
+        var label: String?
+        /// Finds the subject again; holds the model until the job ends. Nil without find-again, and once ended.
+        var detector: FindAgain.Detector?
+        /// Why find-again is off for the rest of the job, and one line that says why; nil while it is on.
+        var off: (reason: String, message: String)?
+
+        init(_ request: TrackRequest, detector: FindAgain.Detector?) {
+            self.request = request
+            self.detector = detector
+            label = request.label
+            if request.findAgainModelId != nil && detector == nil {
+                off = (FindAgain.offModel, "The model is not loaded")
+            }
+        }
+
+        /// The API's `FindAgainState`, for a track asked for with find-again; else nil.
+        var findAgain: [String: Any]? {
+            guard request.findAgainModelId != nil else { return nil }
+            guard let off = off else { return ["on": true] }
+            return ["on": false, "off": off.reason, "message": off.message]
+        }
+
+        /// The job has ended: the model goes with the detector.
+        func release() {
+            detector = nil
+        }
     }
 }

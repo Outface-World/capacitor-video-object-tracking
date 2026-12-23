@@ -128,7 +128,7 @@ public class TrackOnDeviceTest {
         TrackEvents.listen(
             new TrackEvents.Sink() {
                 @Override
-                public void progress(String id, String state, double progress, String failureJson) {
+                public void progress(String id, String state, double progress, String failureJson, String findAgainJson) {
                     sent.add(id + " " + state);
                 }
 

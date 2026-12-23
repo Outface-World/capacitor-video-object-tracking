@@ -59,6 +59,29 @@ final class TrackRun {
          * the start frame's row first, backwards latest first.
          */
         default void rows(boolean forward, List<TrackRow> batch) {}
+
+        /** With find-again, for a drawn box: the label the start frame's detections give it. */
+        default void label(String label) {}
+
+        /** Find-again is off for the rest of the track, and why. */
+        default void findAgainOff(String reason, String message) {}
+    }
+
+    /** What finds the subject again, and how. */
+    static final class FindAgainSettings {
+
+        final FindAgain.Detector detector;
+        /** Null for a drawn box: the start frame gives it. */
+        final String label;
+        final float threshold;
+        final long maxGapUs;
+
+        FindAgainSettings(FindAgain.Detector detector, String label, float threshold, long maxGapUs) {
+            this.detector = detector;
+            this.label = label;
+            this.threshold = threshold;
+            this.maxGapUs = maxGapUs;
+        }
     }
 
     private final FrameReader.Opener source;
@@ -70,6 +93,8 @@ final class TrackRun {
     private final long requestedStartUs;
     private final long requestedEndUs;
     private final long bufferBytes;
+    /** Null for a track without find-again. */
+    private FindAgainSettings findAgain;
 
     /** For the log: what was tracked. */
     int width;
@@ -112,6 +137,12 @@ final class TrackRun {
         this.bufferBytes = bufferBytes;
     }
 
+    /** Find the subject again after it is lost. Only for a box. */
+    TrackRun findAgain(FindAgainSettings settings) {
+        findAgain = isBox ? settings : null;
+        return this;
+    }
+
     TrackPath run(Listener listener) throws Failure, Stopped, IOException, InterruptedException {
         try (FrameReader frames = source.open()) {
             return run(frames, listener);
@@ -128,6 +159,12 @@ final class TrackRun {
         LumaFrame seedFrame = seedFrame(frames);
         if (listener.stopped()) throw new Stopped();
         Follower fwd = followable(seedFrame);
+        FindAgain find =
+            findAgain == null
+                ? null
+                : new FindAgain(findAgain.detector, findAgain.label, findAgain.threshold, findAgain.maxGapUs, sphere, wire(listener));
+        if (find != null) find.start(seedFrame, coords);
+        if (listener.stopped()) throw new Stopped();
         TrackPath path = new TrackPath(seedPts);
         double total = Math.max(1, seedPts - startUs + (endUs - seedPts));
 
@@ -135,12 +172,13 @@ final class TrackRun {
         long began = System.currentTimeMillis();
         Batcher forward = new Batcher(true, path, listener);
         forward.add(fwd.row(seedPts));
+        TrackSide ahead = new TrackSide(fwd, seedPts, find, this::boxFollower);
         if (endUs >= seedPts + MIN_GAP_US) {
             frames.decode(seedPts + MIN_GAP_US, endUs, MIN_GAP_US, (frame) -> {
-                boolean on = fwd.step(frame);
-                forward.add(fwd.row(frame.timeUs));
+                TrackRow row = ahead.step(frame);
+                if (row != null) forward.add(row);
                 listener.progress((frame.timeUs - seedPts) / total);
-                return on && !listener.stopped();
+                return ahead.goesOn() && !listener.stopped();
             });
         }
         if (listener.stopped()) throw new Stopped();
@@ -152,9 +190,9 @@ final class TrackRun {
         // Backwards, a piece at a time, each walked in reverse. Samples are
         // counted from the start frame: each at least MIN_GAP_US before the last.
         long backBegan = System.currentTimeMillis();
-        Follower back = follower(seedFrame);
+        TrackSide back = new TrackSide(follower(seedFrame), seedPts, find, this::boxFollower);
         Batcher backward = new Batcher(false, path, listener);
-        long frameBytes = Math.max(1, (long) width * height);
+        long frameBytes = Math.max(1, seedFrame.bytes());
         int fits = (int) Math.max(2, Math.min(Integer.MAX_VALUE, bufferBytes / frameBytes));
         // Assuming 30 frames a second until a piece shows otherwise.
         long pieceUs = Math.max(MIN_GAP_US, Math.min(PIECE_US, fits * MIN_GAP_US));
@@ -162,8 +200,7 @@ final class TrackRun {
         long pieceEnd = seedPts - 1;
         earliestReadUs = seedPts;
         List<LumaFrame> before = new ArrayList<>();
-        boolean following = true;
-        while (following && pieceEnd >= startUs) {
+        while (back.goesOn() && pieceEnd >= startUs) {
             long pieceStart = Math.max(startUs, pieceEnd - pieceUs + 1);
             before.clear();
             if (!readPiece(frames, pieceStart, pieceEnd, fits, before, listener)) {
@@ -175,12 +212,12 @@ final class TrackRun {
                 continue;
             }
             if (!before.isEmpty()) earliestReadUs = Math.min(earliestReadUs, before.get(0).timeUs);
-            for (int i = before.size() - 1; i >= 0 && following; i--) {
+            for (int i = before.size() - 1; i >= 0 && back.goesOn(); i--) {
                 LumaFrame frame = before.get(i);
                 if (kept - frame.timeUs < MIN_GAP_US) continue;
                 kept = frame.timeUs;
-                following = back.step(frame);
-                backward.add(back.row(frame.timeUs));
+                TrackRow row = back.step(frame);
+                if (row != null) backward.add(row);
                 listener.progress(forwardShare + (seedPts - frame.timeUs) / total);
                 if (listener.stopped()) throw new Stopped();
             }
@@ -190,6 +227,26 @@ final class TrackRun {
         backward.flush();
         backMs = System.currentTimeMillis() - backBegan;
         return path;
+    }
+
+    /** Find-again's events, passed on to the run's listener. */
+    private static FindAgain.Listener wire(Listener listener) {
+        return new FindAgain.Listener() {
+            @Override
+            public boolean stopped() {
+                return listener.stopped();
+            }
+
+            @Override
+            public void label(String label) {
+                listener.label(label);
+            }
+
+            @Override
+            public void off(String reason, String message) {
+                listener.findAgainOff(reason, message);
+            }
+        };
     }
 
     /** Collects one side's rows into the path and hands them on {@link #BATCH} at a time. */
@@ -209,7 +266,8 @@ final class TrackRun {
         void add(TrackRow row) {
             path.add(isForward, row);
             batch.add(row);
-            if (batch.size() >= BATCH) flush();
+            // A lost row goes out at once: with find-again no row follows it until the subject is found.
+            if (batch.size() >= BATCH || !row.anyTracked()) flush();
         }
 
         void flush() {
@@ -308,6 +366,16 @@ final class TrackRun {
 
     /** A tracker on the start frame {@code seed}, for one side of the track. */
     private Follower follower(LumaFrame seed) {
-        return sphere ? new SphereFollower(seed, coords, isBox) : new Follower.Flat(seed, coords, isBox);
+        return follower(seed, coords, isBox);
+    }
+
+    /** A tracker on {@code frame} for {@code box}, normalised to the frame: where a side starts again once its subject is found. */
+    private Follower boxFollower(LumaFrame frame, float[] box) {
+        return follower(frame, box, true);
+    }
+
+    /** A tracker on {@code frame} from {@code coords}, normalised to the frame. */
+    private Follower follower(LumaFrame frame, float[] coords, boolean isBox) {
+        return sphere ? new SphereFollower(frame, coords, isBox) : new Follower.Flat(frame, coords, isBox);
     }
 }

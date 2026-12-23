@@ -1,7 +1,8 @@
 import Foundation
 
 /// One sampled frame of a track: its time, where the box or each point is, and the tracker's
-/// score. A row with nothing tracked is the `lost` row that ends a side.
+/// score. A row with nothing tracked is a `lost` row. A `recovered` row is a box found again by
+/// the detector, its score the detection's likeness.
 public struct TrackRow: Equatable {
     /// Presentation time, microseconds.
     public let timeUs: Int64
@@ -13,28 +14,44 @@ public struct TrackRow: Equatable {
     public let tracked: [Bool]
     /// 0–1; 0 when nothing is tracked.
     public let confidence: Float
+    /// The first row after a gap: a box the detector found again.
+    public let recovered: Bool
     /// For an equirectangular track, `[yaw, pitch, fieldOfView]` in degrees: the direction of the
     /// subject's centre and the angle across the circle round it that holds the subject. Nil for a
     /// flat track and on a `lost` row.
     public let sphere: [Double]?
 
     init(_ tracker: SubjectTracker, timeUs: Int64) {
-        self.timeUs = timeUs
-        isBox = tracker.isBox
-        values = tracker.values
-        tracked = tracker.tracked
-        confidence = tracker.anyAlive ? tracker.confidence : 0
-        sphere = nil
+        self.init(timeUs: timeUs, isBox: tracker.isBox, values: tracker.values, tracked: tracker.tracked,
+                  confidence: tracker.anyAlive ? tracker.confidence : 0, sphere: nil)
     }
 
     /// A row of an equirectangular track, `values` normalised to the equirectangular frame.
-    init(timeUs: Int64, isBox: Bool, values: [Float], tracked: [Bool], confidence: Float, sphere: [Double]?) {
+    init(timeUs: Int64, isBox: Bool, values: [Float], tracked: [Bool], confidence: Float, sphere: [Double]?,
+         recovered: Bool = false) {
         self.timeUs = timeUs
         self.isBox = isBox
         self.values = values
         self.tracked = tracked
         self.confidence = confidence
         self.sphere = sphere
+        self.recovered = recovered
+    }
+
+    /// A box's `lost` row.
+    static func lost(timeUs: Int64) -> TrackRow {
+        TrackRow(timeUs: timeUs, isBox: true, values: [0, 0, 0, 0], tracked: [false], confidence: 0, sphere: nil)
+    }
+
+    /// A box found again at `box` (`[x, y, width, height]`, normalised), `likeness` its score.
+    static func recovered(timeUs: Int64, box: [Float], likeness: Float) -> TrackRow {
+        TrackRow(timeUs: timeUs, isBox: true, values: box, tracked: [true], confidence: likeness, sphere: nil, recovered: true)
+    }
+
+    /// This row as the first after a gap, `likeness` its score.
+    func recovered(likeness: Float) -> TrackRow {
+        TrackRow(timeUs: timeUs, isBox: isBox, values: values, tracked: tracked, confidence: likeness, sphere: sphere,
+                 recovered: true)
     }
 
     public var anyTracked: Bool { tracked.contains(true) }
@@ -57,7 +74,7 @@ public struct TrackRow: Equatable {
     public var json: [String: Any] {
         var row: [String: Any] = [
             "timeMs": Self.milliseconds(timeUs),
-            "state": anyTracked ? "tracked" : "lost",
+            "state": recovered ? "recovered" : anyTracked ? "tracked" : "lost",
             "confidence": Self.rounded(confidence, digits: 3)
         ]
         if isBox {
@@ -84,8 +101,8 @@ public struct TrackRow: Equatable {
 }
 
 /// A track's rows on both sides of the start frame, and the finished path as the plugin's API
-/// returns it: every row in time order. Each side is an unbroken run from the start frame that
-/// ends at the range's end or with one `lost` row.
+/// returns it: every row in time order. Each side is a run from the start frame that ends at the
+/// range's end or with a `lost` row; with find-again, a `recovered` row carries it on after a gap.
 public struct TrackPath: Equatable {
     /// The start frame's own presentation time, microseconds.
     public let startUs: Int64

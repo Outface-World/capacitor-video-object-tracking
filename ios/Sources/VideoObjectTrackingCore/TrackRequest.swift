@@ -35,6 +35,11 @@ public struct TrackRequest: Equatable {
     public let stream: Bool
     /// The detection's label, for a track started from one; else nil.
     public let label: String?
+    /// The model that finds the subject again, or nil for a track without find-again.
+    public let findAgainModelId: String?
+    public let threshold: Float
+    /// `Int64.max` for no limit.
+    public let maxGapUs: Int64
     /// The video is equirectangular: `projection: 'equirectangular'`.
     public let sphere: Bool
 
@@ -148,6 +153,35 @@ public struct TrackRequest: Equatable {
         return Given(box: box, points: points, detected: detected, label: label)
     }
 
+    /// `findAgain` as given; nil when it is absent.
+    private struct GivenFindAgain {
+        let modelId: String
+        let threshold: Double?
+        let maxGapMs: Double?
+
+        /// The checks that follow the range's, in the order `src/definitions.ts` gives.
+        func check(_ subject: TrackSubject, _ models: (String) -> Bool) throws {
+            if case .points = subject {
+                throw Refusal(code: "find-again-with-points", message: "Points are not found again: give a box or a detection")
+            }
+            if !models(modelId) { throw Refusal(code: "unknown-model", message: "No model \(modelId) is loaded") }
+            if let threshold = threshold, !(threshold >= 0 && threshold <= 1) {
+                throw Refusal(code: "threshold-outside-range", message: "findAgain.threshold is not between 0 and 1")
+            }
+            if let maxGapMs = maxGapMs, !(maxGapMs > 0) {
+                throw Refusal(code: "max-gap-not-positive", message: "findAgain.maxGapMs is not above 0")
+            }
+        }
+    }
+
+    private static func findAgain(_ options: [String: Any]) throws -> GivenFindAgain? {
+        guard let value = present(options, "findAgain") else { return nil }
+        guard let find = value as? [String: Any] else { throw Refusal.invalid("findAgain is not an object") }
+        guard let id = present(find, "modelId") as? String, !id.isEmpty else { throw Refusal.invalid("findAgain.modelId is required") }
+        return GivenFindAgain(modelId: id, threshold: try number(find, "threshold", required: false, "findAgain.threshold"),
+                              maxGapMs: try number(find, "maxGapMs", required: false, "findAgain.maxGapMs"))
+    }
+
     private static func subject(box: [Float]?, points: [Float]?, detected: [Float]?, sphere: Bool) throws -> TrackSubject {
         let hasPoints = !(points ?? []).isEmpty
         let given = (box != nil ? 1 : 0) + (hasPoints ? 1 : 0) + (detected != nil ? 1 : 0)
@@ -172,8 +206,8 @@ public struct TrackRequest: Equatable {
 
     /// `durationMs`: the video's duration, milliseconds, or nil if it can't be opened. Asked only
     /// once the video is known not to be a network URL. `shownSize`: its frame as displayed,
-    /// asked only for an equirectangular track.
-    public init(_ options: [String: Any], durationMs: (String) -> Double?,
+    /// asked only for an equirectangular track. `models`: whether a model of this id is loaded.
+    public init(_ options: [String: Any], models: (String) -> Bool = { _ in false }, durationMs: (String) -> Double?,
                 shownSize: (String) -> (Int, Int)? = { _ in nil }) throws {
         guard let video = options["video"] as? String, !video.isEmpty else { throw Refusal.invalid("video is required") }
         let startTimeMs = try Self.number(options, "startTimeMs", required: true, "startTimeMs") ?? 0
@@ -185,6 +219,7 @@ public struct TrackRequest: Equatable {
             rangeEnd = try Self.number(range, "endMs", required: false, "range.endMs")
         }
         let given = try Self.subjects(options)
+        let find = try Self.findAgain(options)
         let sphere = try Self.projection(options)
 
         if let scheme = video.range(of: "://"), scheme.lowerBound > video.startIndex {
@@ -206,6 +241,7 @@ public struct TrackRequest: Equatable {
             throw Refusal(code: "range-outside-video", message: "The range is not inside the video")
         }
         if sphere && !Self.isEquirectangular(shownSize(video)) { throw Self.notEquirectangular }
+        try find?.check(subject, models)
 
         self.video = video
         startTimeUs = Self.microseconds(startTimeMs)
@@ -213,6 +249,9 @@ public struct TrackRequest: Equatable {
         rangeEndUs = end.isFinite ? Self.microseconds(min(end, duration ?? end)) : Int64.max
         stream = (options["stream"] as? Bool) ?? false
         label = given.label
+        findAgainModelId = find?.modelId
+        threshold = find?.threshold.map { Float($0) } ?? FindAgain.defaultThreshold
+        maxGapUs = find?.maxGapMs.map { max(1, Self.microseconds($0)) } ?? Int64.max
         self.sphere = sphere
     }
 }

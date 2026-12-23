@@ -13,8 +13,8 @@ import java.util.concurrent.atomic.AtomicReference;
 final class TrackEvents {
 
     interface Sink {
-        /** {@code failureJson}: the API's {@code TrackFailure}, or null. */
-        void progress(String id, String state, double progress, String failureJson);
+        /** {@code failureJson}: the API's {@code TrackFailure}, or null. {@code findAgainJson}: the API's {@code FindAgainState}, or null. */
+        void progress(String id, String state, double progress, String failureJson, String findAgainJson);
 
         /** {@code rowsJson}: a JSON array of the API's {@code TrackRow}. */
         void rows(String id, int run, boolean forward, String rowsJson, double reachedMs);
@@ -53,7 +53,7 @@ final class TrackEvents {
     static void progress(String id, String state, double progress, String failureJson) {
         synchronized (ORDER) {
             Sink to = sink.get();
-            if (to != null) to.progress(id, state, progress, failureJson);
+            if (to != null) to.progress(id, state, progress, failureJson, null);
         }
     }
 
@@ -78,8 +78,14 @@ final class TrackEvents {
 
     /** Run {@code run} is this far along. Dropped unless it speaks for the job. */
     static void running(String id, int run, double progress) {
+        running(id, run, progress, null);
+    }
+
+    /** The same, with the API's {@code FindAgainState} for a job that finds again. */
+    static void running(String id, int run, double progress, String findAgainJson) {
         synchronized (ORDER) {
-            if (speaks(id, run)) progress(id, "running", progress, null);
+            Sink to = sink.get();
+            if (to != null && speaks(id, run)) to.progress(id, "running", progress, null, findAgainJson);
         }
     }
 
@@ -91,10 +97,11 @@ final class TrackEvents {
         }
     }
 
-    /** The job has ended, with {@code state} as its last event: no run speaks for it from here. */
+    /** The job has ended, with {@code state} as its last event: no run speaks for it from here, and it holds no model. */
     static void end(String id, String state, double progress, String failureJson) {
         synchronized (ORDER) {
             speaking.remove(id);
+            Models.release(id);
             progress(id, state, progress, failureJson);
         }
     }

@@ -6,6 +6,107 @@ import CoreVideo
 /// YOLOX was trained on images fitted so. `Letterbox.java` on Android. `docs/how-it-works.md` → "Detections".
 enum Letterbox {
     static let pad: Float = 114
+    /// Samples averaged across, at most, per output pixel along each side.
+    static let maxSamples = 4
+
+    /// How a frame's brightness and colour differences become RGB. `Letterbox.Matrix` in `Letterbox.java`.
+    struct Matrix: Equatable {
+        static let bt601 = 601
+        static let bt709 = 709
+        static let bt2020 = 2020
+
+        let standard: Int
+        let fullRange: Bool
+        let yOffset: Float
+        let yScale: Float
+        let rCr: Float
+        let gCb: Float
+        let gCr: Float
+        let bCb: Float
+
+        init(standard: Int, fullRange: Bool) {
+            self.standard = standard
+            self.fullRange = fullRange
+            let kr = standard == Self.bt709 ? 0.2126 : standard == Self.bt2020 ? 0.2627 : 0.299
+            let kb = standard == Self.bt709 ? 0.0722 : standard == Self.bt2020 ? 0.0593 : 0.114
+            let kg = 1 - kr - kb
+            let c = fullRange ? 1 : 255.0 / 224
+            yOffset = fullRange ? 0 : 16
+            yScale = Float(fullRange ? 1 : 255.0 / 219)
+            rCr = Float(2 * (1 - kr) * c)
+            gCb = Float(2 * kb * (1 - kb) / kg * c)
+            gCr = Float(2 * kr * (1 - kr) / kg * c)
+            bCb = Float(2 * (1 - kb) * c)
+        }
+
+        /// The matrix for a frame of `width` × `height`, `standard` nil where the file does not
+        /// say: BT.709 above 576 lines, else BT.601.
+        static func of(_ standard: Int?, fullRange: Bool, width: Int, height: Int) -> Matrix {
+            Matrix(standard: standard ?? (min(width, height) > 576 ? bt709 : bt601), fullRange: fullRange)
+        }
+    }
+
+    /// Fill `out`, `3 × width × height` floats, from a tracking frame with colour.
+    static func fill(_ frame: LumaFrame, width: Int, height: Int, channelsFirst: Bool, out: inout [Float]) {
+        let shownW = frame.width
+        let shownH = frame.height
+        let fitted = fit(shownWidth: shownW, shownHeight: shownH, width: width, height: height)
+        let stepX = Float(shownW) / Float(fitted.width)
+        let stepY = Float(shownH) / Float(fitted.height)
+        let nx = max(1, min(maxSamples, Int(stepX.rounded(.up))))
+        let ny = max(1, min(maxSamples, Int(stepY.rounded(.up))))
+        let plane = width * height
+        let cw = LumaFrame.chromaWidth(frame.width)
+        let m = frame.matrix ?? Matrix(standard: Matrix.bt601, fullRange: true)
+        let luma = frame.pixels
+        let cb = frame.cb ?? []
+        let cr = frame.cr ?? []
+        let colour = !cb.isEmpty
+        func clamp(_ value: Float) -> Float { value < 0 ? 0 : min(255, value) }
+        for oy in 0..<height {
+            for ox in 0..<width {
+                var b = pad
+                var g = pad
+                var r = pad
+                if ox < fitted.width && oy < fitted.height {
+                    var sy = 0
+                    var su = 0
+                    var sv = 0
+                    for j in 0..<ny {
+                        let y = min(shownH - 1, Int((Float(oy) + (Float(j) + 0.5) / Float(ny)) * stepY))
+                        for i in 0..<nx {
+                            let x = min(shownW - 1, Int((Float(ox) + (Float(i) + 0.5) / Float(nx)) * stepX))
+                            sy += Int(luma[y * shownW + x])
+                            let c = (y >> 1) * cw + (x >> 1)
+                            su += colour ? Int(cb[c]) : 128
+                            sv += colour ? Int(cr[c]) : 128
+                        }
+                    }
+                    let n = Float(nx * ny)
+                    let y = m.yScale * (Float(sy) / n - m.yOffset)
+                    let u = Float(su) / n - 128
+                    let v = Float(sv) / n - 128
+                    r = clamp(y + m.rCr * v)
+                    g = clamp(y - m.gCb * u - m.gCr * v)
+                    b = clamp(y + m.bCb * u)
+                }
+                store(b, g, r, at: oy * width + ox, plane: plane, channelsFirst: channelsFirst, out: &out)
+            }
+        }
+    }
+
+    @inline(__always)
+    private static func store(_ b: Float, _ g: Float, _ r: Float, at: Int, plane: Int, channelsFirst: Bool, out: inout [Float]) {
+        if channelsFirst {
+            out[at] = b
+            out[plane + at] = g
+            out[2 * plane + at] = r
+        } else {
+            out[3 * at] = b
+            out[3 * at + 1] = g
+            out[3 * at + 2] = r
+        }
+    }
 
     /// The size a frame shown at `shownWidth` × `shownHeight` takes inside an input of `width` × `height`.
     static func fit(shownWidth: Int, shownHeight: Int, width: Int, height: Int) -> (width: Int, height: Int) {
@@ -23,9 +124,6 @@ enum Letterbox {
         case .left: return (width - 1 - y, x)
         }
     }
-
-    /// Samples an input pixel of a view averages, at most, along each side.
-    static let maxSamples = 4
 
     /// Fill `out`, `3 × width × height` floats for the view's size, with a flat view cut from an
     /// equirectangular frame. Each input pixel averages up to `maxSamples` × `maxSamples` samples
@@ -78,6 +176,55 @@ enum Letterbox {
                     out[3 * at + 1] = Float(sg) / count
                     out[3 * at + 2] = Float(sr) / count
                 }
+            }
+        }
+    }
+
+    /// The same, from an equirectangular tracking frame with colour: each input pixel averages the
+    /// brightness and colour of its samples, then turns them into RGB.
+    static func fillView(_ frame: LumaFrame, view: Sphere.View, channelsFirst: Bool, out: inout [Float]) {
+        let width = view.width, height = view.height
+        let shownW = frame.width, shownH = frame.height
+        let columns = width + 1
+        let (cu, cv) = corners(view, shownWidth: shownW, shownHeight: shownH)
+        let half = Double(shownW) / 2
+        func near(_ u: Double, _ to: Double) -> Double {
+            u - to > half ? u - Double(shownW) : to - u > half ? u + Double(shownW) : u
+        }
+        let plane = width * height, cw = LumaFrame.chromaWidth(shownW)
+        let m = frame.matrix ?? Matrix(standard: Matrix.bt601, fullRange: true)
+        let luma = frame.pixels, cb = frame.cb ?? [], cr = frame.cr ?? []
+        let colour = !cb.isEmpty
+        func clamp(_ value: Float) -> Float { value < 0 ? 0 : min(255, value) }
+        for oy in 0..<height {
+            for ox in 0..<width {
+                let k = oy * columns + ox
+                let u00 = cu[k], u10 = near(cu[k + 1], u00), u01 = near(cu[k + columns], u00), u11 = near(cu[k + columns + 1], u00)
+                let v00 = cv[k], v10 = cv[k + 1], v01 = cv[k + columns], v11 = cv[k + columns + 1]
+                let spanU = max(u00, u10, u01, u11) - min(u00, u10, u01, u11)
+                let spanV = max(v00, v10, v01, v11) - min(v00, v10, v01, v11)
+                let n = max(1, min(maxSamples, Int(max(spanU, spanV).rounded(.up))))
+                var sy = 0, su = 0, sv = 0
+                for q in 0..<n {
+                    let t = (Double(q) + 0.5) / Double(n)
+                    for p in 0..<n {
+                        let s = (Double(p) + 0.5) / Double(n)
+                        let u = (u00 * (1 - s) + u10 * s) * (1 - t) + (u01 * (1 - s) + u11 * s) * t
+                        let v = (v00 * (1 - s) + v10 * s) * (1 - t) + (v01 * (1 - s) + v11 * s) * t
+                        let x = ((Int(u.rounded(.down)) % shownW) + shownW) % shownW
+                        let y = max(0, min(shownH - 1, Int(v.rounded(.down))))
+                        sy += Int(luma[y * shownW + x])
+                        let c = (y >> 1) * cw + (x >> 1)
+                        su += colour ? Int(cb[c]) : 128
+                        sv += colour ? Int(cr[c]) : 128
+                    }
+                }
+                let count = Float(n * n)
+                let y = m.yScale * (Float(sy) / count - m.yOffset)
+                let u = Float(su) / count - 128
+                let v = Float(sv) / count - 128
+                store(clamp(y + m.bCb * u), clamp(y - m.gCb * u - m.gCr * v), clamp(y + m.rCr * v), at: oy * width + ox,
+                      plane: plane, channelsFirst: channelsFirst, out: &out)
             }
         }
     }

@@ -24,6 +24,11 @@ upright, so its coordinates are the picture as the player shows it. A 1080p fram
 
 Both are a `FrameReader`, which the tests replace with generated frames.
 
+A track with find-again also reads each frame's colour: the two chroma planes at half the
+brightness plane's size, turned like it, with the colour standard and range the decoder names
+(`LumaFrame`'s `cb`, `cr` and `matrix`). The detector and the likeness read them; the tracker does
+not.
+
 ## Optical flow
 
 `OpticalFlow` is pyramidal Lucas–Kanade: where a small patch of one frame went in the next. It is
@@ -100,6 +105,70 @@ to a listener in batches and returns the whole path.
   its length. A piece also fits `bufferBytes`: footage too dense for it gets shorter pieces.
 - Frames are taken at up to 30 a second, counted from the start frame in both directions.
 
+## Finding a subject again
+
+`TrackSide` is one side of a track, frame by frame: its `Follower`, and with find-again the detector's
+checks while the subject is followed and its search once the subject is lost. `FindAgain` holds a
+track's detector, label, threshold, limit and the subject's likeness template, and turns
+find-again off for the rest of the job. Both platforms use the same constants.
+
+- **The label.** A drawn box takes the label of the start frame's detection that overlaps it
+  most at `LABEL_IOU` (0.3) or more, among detections of `MIN_CONFIDENCE` (0.25), `detect()`'s
+  default. A detection brings its label, and the model is run on the start frame for that label
+  alone: the box needs a detection of it under it in the same way. That catches a detection from
+  a model without the label, whose checks would otherwise all miss and lose the subject about
+  0.4 s in. With none, find-again is off (`no-detection-under-box`) and the box is tracked as
+  without it: refusing a box the tracker can follow would be worse than following it without
+  find-again.
+- **The checks.** The detector runs while the subject is followed, on the first sampled frame at
+  least `CHECK_US` (200 ms, less `CHECK_SLACK_US` for frame times that do not fall on it) after
+  its last run, counted either way from the start frame. A detection is on the box when the
+  centre of either lies in the other. `MISSES` (2) runs in a row with none of the label on the
+  box make that frame's row `lost`. One miss is not enough: the detector misses a subject on a
+  single frame now and then, and a lost row ends the stretch. The tracker's own loss still counts
+  as before. The tracker alone can follow a box onto a cover that slides over the subject, since
+  the cover's edge moves with it; the checks are what notice that.
+- **The search.** After a `lost` row the side reads on, running the detector every `CHECK_US`
+  of video, and makes no rows. The `lost` row is handed to the listener at once rather than with
+  its batch of ten, since no row may follow it for the whole gap. No flow pyramid is built for a
+  frame in the gap until a detection there is taken. Each detection of the label is scored against the template; the
+  best at or above the threshold starts a new tracker on the detection's box, with a row of state
+  `recovered` whose confidence is the likeness. A box with nothing to follow on that frame is not
+  taken. The side ends when the frame's distance in time from the `lost` row passes the limit, or
+  find-again goes off while the subject is lost.
+- **The likeness** (`Appearance`). A histogram of 8 brightness × 4 × 4 colour bins for each of
+  the box's top and bottom halves, each sample weighted by 1 − r² from the box's middle, so the
+  background in a loose box's corners counts little. Limited-range samples are stretched to full
+  range first. Two looks compare by the Bhattacharyya coefficient of each half, averaged. The
+  halves keep a player's shirt apart from their shorts; one histogram of the whole box scores a
+  red top over blue as a blue top over red. The template is a running mean of the looks the
+  checks took while the subject was followed and scored at or above the threshold, each weighted
+  at least `MIN_WEIGHT` (0.1), so it follows slow changes of light without forgetting the start.
+- **The threshold** (`DEFAULT_THRESHOLD`, 0.7) was set from the cover clips (below): the subject's
+  looks after the cover scored 0.917 and above, the other chair's 0.262 and below.
+- **On the sphere.** `FindAgain.wraps` is set for an equirectangular track. Box sums
+  (`iou`, `onBox`) also try the box a turn either way round, and `Appearance.of` takes the samples
+  of a box past the right edge from the left. The detector (`Models.detector(model, sphere)`) runs
+  on `SphereDetect.near` for a check, one view pointed at the followed box's middle and twice its
+  size (`NEAR_MIN_DEG` 40° to `VIEW_DEG` 110°), and on all of `SphereDetect.VIEWS`, merged as for
+  `detect()`, for the search. A subject in the middle of a 110° view is drawn at its smallest: on
+  the sphere cover clip, before the panel reaches the chair, the test model's confidence in it
+  there was 0.31 to 0.79 and in a 70° view, twice its size, 0.75 to 0.86. Checks at 110° lost the
+  chair in plain view.
+  The near view is upright like `detect()`'s, so a subject the model misses upright (the example
+  clip's card, upside down after it passes overhead) fails the checks and is lost in plain view.
+  The box the tracker is seeded with on a find is the detection's; the `recovered` row is the new
+  `SphereFollower`'s first row, so it carries the direction and field of view.
+- **Off.** `no-detection-under-box`, `model-unavailable` (Android: the model could not be loaded
+  again in a new process) and `detector-failed` (a run threw). A stopped track is not a failure.
+  Off is recorded with the job, so a run of the job that starts again stays off.
+
+`FindAgainTest` and `FindAgainTests` drive `TrackSide` with scripted detections over `CoverScene`,
+a generated scene with a subject that passes behind a cover. `SphereFindAgainTest` and
+`SphereFindAgainTests` do the same over `SphereScene`'s cover path, where the card comes out from
+behind the cover across the left and right edge. The model tests track the cover clips with the
+test model.
+
 ## Jobs on Android
 
 `TrackJobs` starts a track, reads its job and cancels it. Each track is a WorkManager job
@@ -169,7 +238,12 @@ process.
   says which runs started, and that start tracks.
 - **Long footage.** An ordinary worker gets about ten minutes. A track over more than
   `foregroundAfterSeconds` of footage promotes itself to WorkManager's foreground service first
-  (media processing from Android 15, data sync before), with a notification while it runs.
+  (media processing from Android 15, data sync before), with a notification while it runs. So
+  does any track with find-again on an equirectangular video (`TrackWorker.inForeground`): while
+  the subject is lost, the search runs the model on 14 views every 200 ms of video, so the
+  footage does not bound the time ("The tests' footage" has the times). Android refuses the
+  promotion to a job that starts with the app in the background, which then runs as ordinary
+  work and is stopped as any other.
 - **Access to a `content://` video.** Android ends the access a picker gave with the app's
   process. `TrackJobs.add` keeps it with `takePersistableUriPermission` where the URI offers
   that, and notes it in `<id>.access`. The access is given up when the last job that notes the
@@ -180,6 +254,13 @@ process.
   reads its standing again under it, so a `cancel()` that arrives meanwhile stands, and so
   does a later run started meanwhile. In the process that took the request, a video that
   cannot be opened fails the job as unreadable.
+- **Find-again.** `TrackJobs.add` takes a hold on the model in `Models` and records, in
+  `<id>.find`, the model's id, the options that loaded it, the threshold, the limit and, for a
+  detection, its label; a drawn box's label is noted in `<id>.label` once the start frame gives
+  it. A worker in the process that holds the model uses it. A worker in a later process loads it
+  again from the recorded options, on a thread of its own, and closes it when the run ends; where
+  that fails, find-again is recorded off as `model-unavailable` and the track runs without it.
+  The hold is given up when the job ends or find-again turns off.
 - **Plugin instances.** An activity replaced in the same process loads a new plugin before the
   old one is destroyed. `TrackEvents.unlisten` clears the sink only when it is still the
   destroyed plugin's.
@@ -192,13 +273,24 @@ away from an app in the background, so a track running then is stopped and put b
 and starts again from the beginning when the app returns. A stopped or cancelled track never leaves
 part of a path.
 
+A track with find-again holds its model's detector from `track()` until the job ends, is cancelled
+or turns find-again off; the model is freed when the last holder lets it go. The label a drawn box
+takes is the current run's. Off stays off when the job starts again.
+
 ## Models
 
 `Models` holds the loaded models for the life of the process, by id, on both platforms. A model is
 loaded, checked, run and closed on a thread of its own on Android. On iOS loads run on one shared
 concurrent queue, several at once, and a loaded model's calls run on a serial queue of its own. On
 both platforms calls on one model run one at a time in the order made, and a slow model holds up
-only its own calls.
+only its own calls. A track's detector runs go through the same thread or queue, so `detect()` and
+a track take turns.
+
+`unloadModel()` takes the model out of the list at once, so no later call finds its id. A track
+that finds again holds the model (`Models.hold` and `release` on Android; on iOS the job keeps the
+detector, which keeps the model), and the model is closed when it is unloaded and the last hold
+goes. With no hold, Android closes the model before `unloadModel()` resolves. `TrackJobs.add`
+takes the hold only once the work request is built, and gives it back if the job is not queued.
 
 - **Loading.** `LoadRequest` checks the options and `ModelDescription.resolve` merges the file's
   metadata with the `description` option, naming every field still missing. Android reads the
@@ -390,6 +482,16 @@ stand-in with YOLOX's tensors and no training, which finds bright patches: the t
 its detections lie on the cut-out and are the same in both clips, which tests the loading, the
 fit, the turn and the decoding without a trained model.
 
+The cover clips (`make-cover-clips.mjs`) move the chair along the top of the frame behind a striped
+panel and out again; `cover-pair.mp4` adds a second chair, an armchair, standing in view below the
+panel. `cover.json` and `cover-pair.json` give each frame's true box and whether the panel hides
+the chair. The tests hold the `lost` row to no later than 0.5 s after the chair is fully hidden
+and the `recovered` row to no later than 1 s after it is fully back, with the box's centre on the
+chair then and 1 s later. With the test model, on Android and iOS alike, going forwards the chair
+is lost at 3.0 s, 0.43 s before it is fully hidden, and found again at 5.4 s, 0.23 s before it is
+fully back; going back from beyond the panel it is found again and the armchair is never taken
+(`FindAgainOnDeviceTest`, `FindAgainModelTests`).
+
 The 360° tests use `test-fixtures/sphere/`: the same chair on a card 30° high, drawn as a camera at
 the sphere's centre sees it, moving across the left and right edges, along 60° above and below the
 horizon, and over the points overhead and underfoot, each clip with the card's true direction, size
@@ -397,3 +499,20 @@ and box in every frame. A box drawn on frame 0, 45 or 90 is followed through the
 every row within 3° of the card (`SphereOnDeviceTest`, `SphereTests`), and the test model finds the
 chair once on each path, also within 3°. On the Android emulator and on a Mac the rows are within
 2.1° and the detections within 2.3°.
+
+The equirectangular cover clips (`test-fixtures/sphere/make-cover-clips.mjs`) move the same chair
+along the horizon behind a striped panel and out of it across the left and right edge:
+`edge-cover.mp4` hides all of it from 2.97 s to 4.53 s, has it clear of the panel from 5.47 s and
+across the edge from 5.07 s to 5.93 s. `edge-cover-pair.mp4` adds the armchair, standing still across
+the edge below the horizon. `edge-cover.json` and `edge-cover-pair.json` give each frame's true box
+and whether the panel hides all of the chair or none of it. The model tests hold the path to the
+same bounds as on the flat cover clips, a box across the edge counted on the chair either way
+round, and going back from beyond the panel they hold that the chair is followed across the edge
+and the armchair never taken (`FindAgainOnDeviceTest`, `SphereFindAgainModelTests`). With the test
+model, going forwards both platforms lose the chair at 2.6 s. Android finds it again at 5.8 s
+across the edge (x 0.991, width 0.052, likeness 0.71), and iOS at 6.0 s just past it (x 0.0005,
+likeness 0.98): on iOS the chair's likeness across the edge is 0.59 to 0.64, under the 0.7
+threshold. Going back, both platforms find the chair again at 2.13 s and the armchair is never
+taken. On the Android phone emulator each job takes 4 to 8 minutes, as a foreground service from its
+start; run as ordinary work on a loaded host, the backward job was stopped for `timeout` at 11 min
+52 s and started again.

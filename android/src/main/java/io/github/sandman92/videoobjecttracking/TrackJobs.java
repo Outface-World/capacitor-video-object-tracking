@@ -16,6 +16,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -68,7 +69,22 @@ final class TrackJobs {
         return add(request, TrackEvents.PROCESS);
     }
 
-    /** The same, as taken by the process named {@code process}. */
+    /** What a job that finds again records for a run after its process ends: the model it holds and the settings. */
+    private static JSONObject findAgainRecord(String id, TrackRequest request) throws JSONException {
+        JSONObject find = new JSONObject()
+            .put("modelId", request.findAgainModelId)
+            .put("model", Models.heldBy(id).request.options)
+            .putOpt("label", request.label)
+            .put("threshold", (double) request.threshold);
+        if (request.maxGapUs != Long.MAX_VALUE) find.put("maxGapUs", request.maxGapUs);
+        return find;
+    }
+
+    /**
+     * The same, as taken by the process named {@code process}. A track that finds again holds its
+     * model from here; refused as {@code unknown-model} where the model was unloaded since the
+     * request was read.
+     */
     String add(TrackRequest request, String process) throws Exception {
         String id = UUID.randomUUID().toString();
         OneTimeWorkRequest job = new OneTimeWorkRequest.Builder(TrackWorker.class)
@@ -92,11 +108,15 @@ final class TrackJobs {
                     .build()
             )
             .build();
+        if (request.findAgainModelId != null && !Models.hold(id, request.findAgainModelId)) {
+            throw new TrackRequest.Refusal("unknown-model", "No model " + request.findAgainModelId + " is loaded");
+        }
         // Held until `queued` is sent: the worker's `running` waits for it.
         synchronized (TrackEvents.ORDER) {
-            if (request.label != null) files.noteLabel(id, request.label);
-            keepAccess(id, request.video);
             try {
+                if (request.label != null) files.noteLabel(id, request.label);
+                if (request.findAgainModelId != null) files.noteFindAgain(id, findAgainRecord(id, request));
+                keepAccess(id, request.video);
                 WorkManager.getInstance(context)
                     .beginUniqueWork(CHAIN, ExistingWorkPolicy.APPEND_OR_REPLACE, job)
                     .enqueue()
@@ -105,6 +125,8 @@ final class TrackJobs {
             } catch (Exception notQueued) {
                 TrackWorker.forgetAccess(context, files, id);
                 files.removeLabel(id);
+                files.removeFindAgain(id);
+                Models.release(id);
                 throw notQueued;
             }
             seedChecks.begin(id);
@@ -160,6 +182,7 @@ final class TrackJobs {
                 files.end(id, JobFiles.End.of(JobFiles.End.RELEASED));
                 files.removePath(id);
                 files.removeLabel(id);
+                files.removeFindAgain(id);
             }
         }
     }
@@ -221,8 +244,11 @@ final class TrackJobs {
         if (!JobFiles.isJobId(id)) return job.put("state", "unknown");
         synchronized (TrackEvents.ORDER) {
             JSONObject read = readJob(id, job);
+            if ("unknown".equals(read.getString("state"))) return read;
             String label = files.label(id);
-            if (label != null && !"unknown".equals(read.getString("state"))) read.put("label", label);
+            if (label != null) read.put("label", label);
+            JSONObject find = files.findAgain(id);
+            if (find != null) read.put("findAgain", JobFiles.findAgainState(find));
             return read;
         }
     }

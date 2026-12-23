@@ -22,9 +22,14 @@ public class TrackRequestTest {
         return new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
     }
 
-    private static String codeOf(JSONObject options, Double durationMs, int[] shown) {
+    private static String codeOf(JSONObject options, Double durationMs, int[] shown, JSONArray models) {
         try {
-            TrackRequest.parse(options, (video) -> durationMs, (video) -> shown);
+            TrackRequest.parse(
+                options,
+                (video) -> durationMs,
+                (video) -> shown,
+                (id) -> models != null && models.toString().contains("\"" + id + "\"")
+            );
             return null;
         } catch (TrackRequest.Refusal refusal) {
             assertFalse("a refusal says why", refusal.getMessage().isEmpty());
@@ -40,7 +45,11 @@ public class TrackRequestTest {
             JSONObject c = cases.getJSONObject(i);
             Double duration = c.isNull("durationMs") ? null : c.getDouble("durationMs");
             String expected = c.isNull("code") ? null : c.getString("code");
-            assertEquals(c.getString("name"), expected, codeOf(c.getJSONObject("options"), duration, Vectors.shownSize(c)));
+            assertEquals(
+                c.getString("name"),
+                expected,
+                codeOf(c.getJSONObject("options"), duration, Vectors.shownSize(c), c.optJSONArray("models"))
+            );
         }
     }
 
@@ -109,5 +118,22 @@ public class TrackRequestTest {
                 (video) -> 10000.0
             ).label
         );
+    }
+
+    @Test
+    public void findAgainIsReadWithItsDefaults() throws Exception {
+        JSONObject options = new JSONObject(
+            "{\"video\":\"/data/clip.mp4\",\"startTimeMs\":0,\"box\":{\"x\":0.25,\"y\":0.5,\"width\":0.125,\"height\":0.25}," +
+                "\"findAgain\":{\"modelId\":\"m1\"}}"
+        );
+        TrackRequest request = TrackRequest.parse(options, (video) -> 10000.0, (video) -> null, "m1"::equals);
+        assertEquals("m1", request.findAgainModelId);
+        assertEquals(FindAgain.DEFAULT_THRESHOLD, request.threshold, 0f);
+        assertEquals(Long.MAX_VALUE, request.maxGapUs);
+        options.getJSONObject("findAgain").put("threshold", 0.4).put("maxGapMs", 1500.5);
+        request = TrackRequest.parse(options, (video) -> 10000.0, (video) -> null, "m1"::equals);
+        assertEquals(0.4f, request.threshold, 1e-6f);
+        assertEquals(1_500_500, request.maxGapUs);
+        assertNull(TrackRequest.parse(options.put("findAgain", JSONObject.NULL), (video) -> 10000.0).findAgainModelId);
     }
 }

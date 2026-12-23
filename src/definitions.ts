@@ -13,8 +13,8 @@ export interface VideoObjectTrackingPlugin {
    *
    * Resolves at once with the id of a background job. The job tracks forwards from the start
    * frame to the end of the range, then from the start frame back to the beginning of the range.
-   * Each side ends at the end of the range or where the subject is lost. Tracks run one at a
-   * time: a job started while another runs is `queued`.
+   * Each side ends at the end of the range or where the subject is lost, unless `findAgain` finds
+   * it again. Tracks run one at a time: a job started while another runs is `queued`.
    *
    * A request the plugin cannot run is rejected at once. The error's `code` is a
    * `TrackRefusalReason`.
@@ -91,6 +91,9 @@ export interface VideoObjectTrackingPlugin {
    * Release a loaded model. Calls already made on it finish first. Its id is refused from then
    * on.
    *
+   * A track already asked for with this model in `findAgain`, queued or running, goes on using
+   * it until the track ends: the model stays in memory until the last such track ends.
+   *
    * Rejected with `invalid-options` without an id, and `unknown-model` for an id the plugin does
    * not hold.
    *
@@ -102,7 +105,8 @@ export interface VideoObjectTrackingPlugin {
    * Find the subjects in one frame of a video file: the last frame shown at or before `timeMs`.
    *
    * One frame per call. Calls on one model run one at a time, in the order they were made; a
-   * call does not wait for a track. A request the plugin cannot run is rejected. The error's
+   * call does not wait for a track, but takes its turn with the detector runs of a track that
+   * finds again with the same model. A request the plugin cannot run is rejected. The error's
    * `code` is a `DetectRefusalReason`.
    *
    * @since 0.0.1
@@ -205,8 +209,18 @@ export interface TrackOptions {
   stream?: boolean;
 
   /**
-   * Android only. The title of the notification shown while a track over more than a minute of
-   * video runs as a foreground service.
+   * Find the subject again with a loaded model after it is lost: the path carries on from where
+   * the detector finds it, marked `recovered`. A box or a detection only; refused with points.
+   * Without it, each side ends where the subject is lost. On an equirectangular video a
+   * `recovered` row carries `yaw`, `pitch` and `fieldOfView` like any other.
+   *
+   * @since 0.0.2
+   */
+  findAgain?: FindAgainOptions;
+
+  /**
+   * Android only. The title of the notification shown while a track runs as a foreground service:
+   * one over more than a minute of video, or with find-again on an equirectangular video.
    *
    * @default "Tracking video"
    * @since 0.0.1
@@ -223,6 +237,37 @@ export interface TrackOptions {
    * @since 0.0.1
    */
   projection?: Projection;
+}
+
+export interface FindAgainOptions {
+  /**
+   * A model id from `loadModel()`, loaded when `track()` is called. The track keeps the model
+   * until it ends, even if the app calls `unloadModel()` first. On Android a job that runs after
+   * the app's process has ended loads the model again from the same path, with the same
+   * `description`.
+   *
+   * @since 0.0.2
+   */
+  modelId: string;
+
+  /**
+   * How much a detection must look like the subject to be taken for it, 0 to 1. The likeness is
+   * the plugin's own score of the detection's colours against the subject's while it was
+   * tracked; it is the `recovered` row's `confidence`.
+   *
+   * @default 0.7
+   * @since 0.0.2
+   */
+  threshold?: number;
+
+  /**
+   * How long to look after each loss, in milliseconds of video counted from the `lost` row. Past
+   * it the plugin stops looking on that side of the start frame. Without it, it looks to the end
+   * of the range.
+   *
+   * @since 0.0.2
+   */
+  maxGapMs?: number;
 }
 
 /**
@@ -369,13 +414,56 @@ export interface TrackJob {
   failure?: TrackFailure;
 
   /**
-   * The label of the detection the track started from, for a track started with `subject`.
-   * Absent for `unknown`.
+   * The label of the detection the track started from, for a track started with `subject`. For
+   * a box tracked with `findAgain`, the label the detector gave the subject on the start frame,
+   * once the job has run that far. Absent for `unknown`.
    *
    * @since 0.0.1
    */
   label?: string;
+
+  /**
+   * Whether the job finds its subject again, for a track asked for with `findAgain`. Absent
+   * otherwise, and for `unknown`.
+   *
+   * @since 0.0.2
+   */
+  findAgain?: FindAgainState;
 }
+
+export interface FindAgainState {
+  /**
+   * True while the job finds the subject again, or will once it runs. False once it has turned
+   * find-again off: the track goes on, and a lost subject ends its side.
+   *
+   * @since 0.0.2
+   */
+  on: boolean;
+
+  /**
+   * Why find-again is off. Only when `on` is false.
+   *
+   * @since 0.0.2
+   */
+  off?: FindAgainOffReason;
+
+  /**
+   * One line that says why. Only when `on` is false.
+   *
+   * @since 0.0.2
+   */
+  message?: string;
+}
+
+/**
+ * - `no-detection-under-box`: the detector found nothing on the start frame that overlaps the
+ *   drawn box enough to take its label, or, for a detection, nothing of the detection's label
+ *   under its box, as for a detection from a model without that label.
+ * - `model-unavailable`: Android, a job run after the app's process ended: the model's file is
+ *   gone or no longer loads.
+ * - `detector-failed`: a run of the detector failed. The path so far stands.
+ */
+export type FindAgainOffReason = 'no-detection-under-box' | 'model-unavailable' | 'detector-failed';
 
 export interface TrackPath {
   /**
@@ -396,9 +484,13 @@ export interface TrackPath {
 
 /**
  * - `tracked`: the subject was followed to this frame.
- * - `lost`: the first sampled frame without the subject. It has no position, and no row follows
- *   it on that side of the start frame.
- * - `recovered`: reserved for a subject found again after it was lost. Not produced yet.
+ * - `lost`: the first sampled frame without the subject. It has no position. Without
+ *   `findAgain`, no row follows it on that side of the start frame. With it, no row follows
+ *   until a `recovered` row, and the frames between have no rows.
+ * - `recovered`: with `findAgain`, the first sampled frame where the detector found the subject
+ *   again after a `lost` row. Its box is the detection's, and the rows after it are `tracked`.
+ *   Going back from the start frame, the `recovered` row is the earlier one in time: its rows,
+ *   in time order, read `tracked`, `recovered`, a gap, `lost`.
  */
 export type TrackState = 'tracked' | 'lost' | 'recovered';
 
@@ -411,8 +503,8 @@ export interface TrackRow {
   timeMs: number;
 
   /**
-   * `tracked` while the box, or at least one point, is followed. `lost` on the row that ends a
-   * side.
+   * `tracked` while the box, or at least one point, is followed. `lost` on the row where the
+   * subject is lost, and `recovered` on the row where `findAgain` finds it again.
    *
    * @since 0.0.1
    */
@@ -421,7 +513,8 @@ export interface TrackRow {
   /**
    * The tracker's own score for this row, 0 to 1: how closely what it follows still matches the
    * frame before. For points, the lowest score among the points still followed. 0 on a `lost`
-   * row. It compares rows of this plugin with each other and nothing else.
+   * row. On a `recovered` row, the detection's likeness to the subject. It compares rows of this
+   * plugin with each other and nothing else.
    *
    * @since 0.0.1
    */
@@ -534,7 +627,8 @@ export interface TrackFailure {
  * - `UNAVAILABLE`: the web. Every method but `isAvailable()` and the listener methods rejects with
  *   it there.
  * - `invalid-options`: `video` or `startTimeMs` is missing, a value is not a finite number,
- *   `subject` has no box or no label, or `projection` is not `'equirectangular'`.
+ *   `subject` has no box or no label, `projection` is not `'equirectangular'`, or `findAgain` is
+ *   not an object or has no `modelId`.
  * - `network-url`: `video` is a URL other than `file://` or `content://`.
  * - `no-subject`: none of `box`, `points` and `subject`, or `points` is empty.
  * - `box-and-points`: more than one of `box`, `points` and `subject`.
@@ -547,6 +641,10 @@ export interface TrackFailure {
  * - `range-outside-video`: the range begins before 0 or ends after the video.
  * - `not-equirectangular`: with `projection: 'equirectangular'`, the video's frame as displayed
  *   is not twice as wide as it is high, to within 1%.
+ * - `find-again-with-points`: `findAgain` with `points` as the subject.
+ * - `unknown-model`: no model of `findAgain.modelId` is loaded.
+ * - `threshold-outside-range`: `findAgain.threshold` is not between 0 and 1.
+ * - `max-gap-not-positive`: `findAgain.maxGapMs` is not above 0.
  */
 export type TrackRefusalReason =
   | 'UNAVAILABLE'
@@ -559,7 +657,11 @@ export type TrackRefusalReason =
   | 'empty-range'
   | 'start-outside-range'
   | 'range-outside-video'
-  | 'not-equirectangular';
+  | 'not-equirectangular'
+  | 'find-again-with-points'
+  | 'unknown-model'
+  | 'threshold-outside-range'
+  | 'max-gap-not-positive';
 
 export interface TrackProgressEvent {
   /**
@@ -585,6 +687,14 @@ export interface TrackProgressEvent {
    * @since 0.0.1
    */
   failure?: TrackFailure;
+
+  /**
+   * For a track asked for with `findAgain`, on `running` events: whether it finds the subject
+   * again, and why not once it has turned that off.
+   *
+   * @since 0.0.2
+   */
+  findAgain?: FindAgainState;
 }
 
 export interface TrackRowsEvent {

@@ -17,7 +17,9 @@ final class SphereScene {
         OVERHEAD,
         UNDERFOOT,
         /** Along a great circle whose highest point is 80° up, the card upright: not in {@code scene.mjs}. */
-        NEAR_POLE;
+        NEAR_POLE,
+        /** Along the horizon from 110° to 230° of yaw, past {@link #COVER_YAW} and on across the edge: not in {@code scene.mjs}. */
+        COVER;
 
         double[][] at(double t) {
             switch (this) {
@@ -27,6 +29,8 @@ final class SphereScene {
                     return latitude(60, 120 + 120 * t);
                 case BELOW:
                     return latitude(-60, 120 + 120 * t);
+                case COVER:
+                    return latitude(0, 110 + 120 * t);
                 case NEAR_POLE: {
                     double a = (-45 + 90 * t) * Sphere.RAD;
                     double[] peak = Sphere.direction(0, 80);
@@ -61,6 +65,11 @@ final class SphereScene {
     static final double CARD_HEIGHT_DEG = 30;
     static final double CARD_ASPECT = 740.0 / 1220;
     static final double FPS = 30;
+    /** The sides of the striped cover over {@link Path#COVER}, yaw in degrees, the frame's height. */
+    static final double[] COVER_YAW = { 140, 172 };
+    /** Where the dark patch of another look stands on {@link Path#COVER}, across the edge below the horizon. */
+    static final double[] SECOND = { 180, -40 };
+    static final double SECOND_RADIUS_DEG = 10;
 
     final int width;
     final int height;
@@ -84,11 +93,47 @@ final class SphereScene {
         textureH = (int) Math.round(textureW / CARD_ASPECT);
         texture = KnownMotion.texture(11, textureW, textureH, 6);
         ground = new byte[width * height];
+        double[] second = Sphere.direction(SECOND[0], SECOND[1]);
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                ground[y * width + x] = (byte) Math.round(background(pixel(x + 0.5, y + 0.5)));
+                double[] d = pixel(x + 0.5, y + 0.5);
+                double value = background(d);
+                if (path == Path.COVER && covered(x)) {
+                    value = ((x + y) / 8) % 2 == 0 ? 150 : 110;
+                } else if (path == Path.COVER && Sphere.angle(d, second) <= SECOND_RADIUS_DEG * Sphere.RAD) {
+                    value = 4 + 36 * lattice(x, y, 7);
+                }
+                ground[y * width + x] = (byte) Math.round(value);
             }
         }
+    }
+
+    /** Whether the cover hides column {@code x} of a {@link Path#COVER} frame. */
+    private boolean covered(int x) {
+        double off = ((x + 0.5) / width) * 360 - 180 - COVER_YAW[0];
+        off -= 360 * Math.floor(off / 360);
+        return off <= COVER_YAW[1] - COVER_YAW[0];
+    }
+
+    /** How much of the card's width along the horizon the cover leaves in view on {@code frame}, 0 to 1. */
+    double visible(int frame) {
+        if (path != Path.COVER) return 1;
+        double half = Math.atan(halfW) / Sphere.RAD;
+        double off = Sphere.yaw(centre(frame)) - COVER_YAW[0];
+        off -= 360 * Math.floor(off / 360 + 0.5);
+        double hidden = Math.max(0, Math.min(off + half, COVER_YAW[1] - COVER_YAW[0]) - Math.max(off - half, 0));
+        return 1 - hidden / (2 * half);
+    }
+
+    /** The dark patch's box, as fractions of the frame, running on past the right edge. */
+    static double[] secondBox() {
+        double halfYaw = Math.asin(Math.sin(SECOND_RADIUS_DEG * Sphere.RAD) / Math.cos(SECOND[1] * Sphere.RAD)) / Sphere.RAD;
+        return new double[] {
+            (SECOND[0] - halfYaw + 180) / 360,
+            (90 - SECOND[1] - SECOND_RADIUS_DEG) / 180,
+            (2 * halfYaw) / 360,
+            (2 * SECOND_RADIUS_DEG) / 180
+        };
     }
 
     long timeUs(int frame) {
@@ -189,6 +234,7 @@ final class SphereScene {
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 if (Sphere.dot(pixel(x + 0.5, y + 0.5), k[0]) < reach) continue;
+                if (path == Path.COVER && covered(x)) continue;
                 double sum = 0;
                 for (int j = 0; j < 2; j++) {
                     for (int i = 0; i < 2; i++) {

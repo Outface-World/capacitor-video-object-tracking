@@ -2,8 +2,8 @@ package io.github.sandman92.videoobjecttracking;
 
 /**
  * One sampled frame of a track: its time, where the box or each point is, and the tracker's
- * score. A row with nothing tracked is the {@code lost} row that ends a side. Plain Java, so it
- * runs under JUnit.
+ * score. A row with nothing tracked is a {@code lost} row. A {@code recovered} row is a box found
+ * again by the detector, its score the detection's likeness. Plain Java, so it runs under JUnit.
  */
 final class TrackRow {
 
@@ -25,19 +25,37 @@ final class TrackRow {
      * Null for a flat track and on a {@code lost} row.
      */
     final double[] sphere;
+    /** The first row after a gap: a box the detector found again. */
+    final boolean recovered;
 
-    private TrackRow(long timeUs, boolean isBox, float[] values, boolean[] tracked, float confidence, double[] sphere) {
+    private TrackRow(long timeUs, boolean isBox, float[] values, boolean[] tracked, float confidence, double[] sphere, boolean recovered) {
         this.timeUs = timeUs;
         this.isBox = isBox;
         this.values = values;
         this.tracked = tracked;
         this.confidence = confidence;
         this.sphere = sphere;
+        this.recovered = recovered;
     }
 
     /** A row of an equirectangular track, {@code values} normalised to the equirectangular frame. */
     static TrackRow sphere(long timeUs, boolean isBox, float[] values, boolean[] tracked, float confidence, double[] sphere) {
-        return new TrackRow(timeUs, isBox, values, tracked, confidence, sphere);
+        return new TrackRow(timeUs, isBox, values, tracked, confidence, sphere, false);
+    }
+
+    /** A box's {@code lost} row. */
+    static TrackRow lost(long timeUs) {
+        return new TrackRow(timeUs, true, new float[4], new boolean[1], 0f, null, false);
+    }
+
+    /** A box found again at {@code box} ({@code [x, y, width, height]}, normalised), {@code likeness} its score. */
+    static TrackRow recovered(long timeUs, float[] box, float likeness) {
+        return new TrackRow(timeUs, true, box.clone(), new boolean[] { true }, likeness, null, true);
+    }
+
+    /** This row as the first after a gap, {@code likeness} its score. */
+    TrackRow recovered(float likeness) {
+        return new TrackRow(timeUs, isBox, values, tracked, likeness, sphere, true);
     }
 
     /** The row for {@code tracker} as it stands on the frame at {@code timeUs}, {@code width × height} pixels. */
@@ -59,7 +77,7 @@ final class TrackRow {
                 values[2 * i + 1] = (tracker.y(i) + 0.5f) / height;
             }
         }
-        return new TrackRow(timeUs, tracker.isBox, values, tracked, tracker.anyAlive() ? tracker.confidence() : 0f, null);
+        return new TrackRow(timeUs, tracker.isBox, values, tracked, tracker.anyAlive() ? tracker.confidence() : 0f, null, false);
     }
 
     boolean anyTracked() {
@@ -103,7 +121,7 @@ final class TrackRow {
         out.append("{\"timeMs\":");
         timeMs(out, timeUs);
         out.append(",\"state\":\"")
-            .append(any ? "tracked" : "lost")
+            .append(recovered ? "recovered" : any ? "tracked" : "lost")
             .append("\",\"confidence\":");
         number(out, confidence, 3);
         if (isBox) {

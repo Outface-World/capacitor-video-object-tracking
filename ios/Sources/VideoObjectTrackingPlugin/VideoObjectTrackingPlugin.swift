@@ -26,9 +26,10 @@ public class VideoObjectTrackingPlugin: CAPPlugin, CAPBridgedPlugin {
     ]
 
     private lazy var jobs = TrackJobs(events: TrackJobs.Events(
-        progress: { [weak self] id, state, progress, failure in
+        progress: { [weak self] id, state, progress, failure, findAgain in
             var event: [String: Any] = ["jobId": id, "state": state, "progress": progress]
             if let failure = failure { event["failure"] = failure.json }
+            if let findAgain = findAgain { event["findAgain"] = findAgain }
             self?.notifyListeners("trackProgress", data: event)
         },
         rows: { [weak self] id, run, forward, rows in
@@ -95,9 +96,16 @@ public class VideoObjectTrackingPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func track(_ call: CAPPluginCall) {
         let options = options(call)
         do {
-            let request = try TrackRequest(options, durationMs: { VideoFrames.durationMs(TrackRequest.fileURL($0)) },
+            let request = try TrackRequest(options, models: { [models] in models.get($0) != nil },
+                                           durationMs: { VideoFrames.durationMs(TrackRequest.fileURL($0)) },
                                            shownSize: { VideoFrames.shownSize(TrackRequest.fileURL($0)) })
-            call.resolve(["jobId": jobs.add(request)])
+            var model: Models.Loaded?
+            if let id = request.findAgainModelId {
+                // Unloaded since the request was checked.
+                guard let held = models.get(id) else { throw Refusal(code: "unknown-model", message: "No model \(id) is loaded") }
+                model = held
+            }
+            call.resolve(["jobId": jobs.add(request, model: model)])
         } catch let refusal as Refusal {
             call.reject(refusal.message, refusal.code)
         } catch {
@@ -153,7 +161,7 @@ public class VideoObjectTrackingPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("No model \(id) is loaded", "unknown-model")
             return
         }
-        // Calls already queued on the model finish first.
+        // Calls already queued on the model finish first. A track that finds again with it holds it until the track ends.
         model.queue.async { call.resolve() }
     }
 

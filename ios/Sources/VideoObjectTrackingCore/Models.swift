@@ -299,6 +299,33 @@ public final class Models {
         return ["timeMs": Double(frame.timeUs) / 1000, "detections": found.map(\.json)]
     }
 
+    /// The model as a track's detector, run on the model's queue in turn with `detect()`, holding the
+    /// model so a track keeps it after `remove`. For `sphere` it runs on `SphereDetect.near` round a
+    /// box, or on every view of `SphereDetect.views`.
+    static func detector(_ model: Loaded, sphere: Bool = false) -> FindAgain.Detector {
+        if !sphere { return { frame, label, _ in try model.queue.sync { try detect(model, frame, label: label) } } }
+        return { frame, label, near in
+            let layout = model.layout
+            let views = near.map { [SphereDetect.near($0, width: layout.width, height: layout.height)] }
+                ?? SphereDetect.views(width: layout.width, height: layout.height)
+            return try model.queue.sync { try detectOnSphere(model, frame, label: label, views: views) }
+        }
+    }
+
+    /// One tracking frame through `model`: the detections of `label`, or of every label for nil.
+    /// Run it on the model's queue.
+    static func detect(_ model: Loaded, _ frame: LumaFrame, label: String?) throws -> [Detection] {
+        Letterbox.fill(frame, width: model.layout.width, height: model.layout.height,
+                       channelsFirst: model.layout.channelsFirst, out: &model.input)
+        try model.runner.run(model.input, &model.output)
+        let labels = model.description.labels
+        return YoloxDecoder.decode(model.output, layout: model.layout, labels: labels, frameWidth: frame.width,
+                                   frameHeight: frame.height,
+                                   YoloxDecoder.Options(keep: label.map { only in labels.map { $0 == only } },
+                                                        minConfidence: FindAgain.minConfidence,
+                                                        maxResults: YoloxDecoder.defaultMaxResults))
+    }
+
     /// `detect()` on an equirectangular frame: the model runs on each of `SphereDetect.views`.
     private func detectOnSphere(_ model: Loaded, _ request: DetectRequest) throws -> [String: Any] {
         let layout = model.layout

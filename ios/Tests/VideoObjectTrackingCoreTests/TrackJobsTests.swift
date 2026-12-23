@@ -3,18 +3,19 @@ import XCTest
 
 /// The job queue: one track at a time in the order asked, its states and events, cancelling and
 /// releasing, the start-frame check of a track still queued, and a track stopped by the
-/// background starting again.
+/// background starting again. `TrackJobsFindAgainTests.swift` has the jobs that find again.
 final class TrackJobsTests: XCTestCase {
     /// What the jobs sent, in order.
-    private final class Seen {
+    final class Seen {
         private let lock = NSLock()
-        private var progressEvents: [(id: String, state: String, progress: Double, failure: TrackFailure?)] = []
+        private var progressEvents: [(id: String, state: String, progress: Double, failure: TrackFailure?,
+                                      findAgain: [String: Any]?)] = []
         private var rowEvents: [(id: String, run: Int, forward: Bool, rows: [TrackRow])] = []
 
         lazy var events = TrackJobs.Events(
-            progress: { [unowned self] id, state, progress, failure in
+            progress: { [unowned self] id, state, progress, failure, findAgain in
                 self.lock.lock()
-                self.progressEvents.append((id, state, progress, failure))
+                self.progressEvents.append((id, state, progress, failure, findAgain))
                 self.lock.unlock()
             },
             rows: { [unowned self] id, run, forward, rows in
@@ -40,6 +41,13 @@ final class TrackJobsTests: XCTestCase {
             return progressEvents.filter { $0.id == id }.map { ($0.state, $0.progress, $0.failure) }
         }
 
+        /// The find-again state of each of `id`'s events, in order.
+        func findAgain(_ id: String) -> [(state: String, findAgain: [String: Any]?)] {
+            lock.lock()
+            defer { lock.unlock() }
+            return progressEvents.filter { $0.id == id }.map { ($0.state, $0.findAgain) }
+        }
+
         func rows(_ id: String) -> [(run: Int, forward: Bool, rows: [TrackRow])] {
             lock.lock()
             defer { lock.unlock() }
@@ -48,7 +56,7 @@ final class TrackJobsTests: XCTestCase {
     }
 
     /// A clip whose reader waits at `holdAt` frames handed over until `release()`.
-    private final class Held {
+    final class Held {
         let clip: Clip
         private let gate = DispatchSemaphore(value: 0)
         private let reached = DispatchSemaphore(value: 0)
@@ -75,24 +83,24 @@ final class TrackJobsTests: XCTestCase {
         }
     }
 
-    private let seen = Seen()
-    private var clips: [String: () throws -> FrameReader] = [:]
+    let seen = Seen()
+    var clips: [String: () throws -> FrameReader] = [:]
     /// Whether each run opened its video as equirectangular, in order.
     private var openedAsSphere: [Bool] = []
-    private lazy var jobs = TrackJobs(events: seen.events) { [unowned self] request in
+    lazy var jobs = TrackJobs(events: seen.events) { [unowned self] request, _ in
         self.openedAsSphere.append(request.sphere)
         return try XCTUnwrap(self.clips[request.video], "no clip named \(request.video)")()
     }
 
-    private func request(_ video: String, stream: Bool = false, startTimeMs: Double = 1000) throws -> TrackRequest {
+    func request(_ video: String, stream: Bool = false, startTimeMs: Double = 1000) throws -> TrackRequest {
         try TrackRequest(["video": video, "startTimeMs": startTimeMs, "points": [["x": 0.4, "y": 0.5]], "stream": stream]) { _ in nil }
     }
 
-    private func state(_ id: String) -> String {
+    func state(_ id: String) -> String {
         jobs.job(id)["state"] as? String ?? ""
     }
 
-    private func wait(_ id: String, toBe state: String, within seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line) {
+    func wait(_ id: String, toBe state: String, within seconds: Double = 20, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(seconds)
         // A job that has ended stays as it ended, so waiting longer cannot bring the state wanted.
         while self.state(id) != state && !["done", "failed", "cancelled"].contains(self.state(id)) && Date() < deadline { usleep(2_000) }
@@ -100,7 +108,7 @@ final class TrackJobsTests: XCTestCase {
     }
 
     /// Let every event sent so far be delivered.
-    private func settle(_ id: String, until states: [String], file: StaticString = #filePath, line: UInt = #line) {
+    func settle(_ id: String, until states: [String], file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(10)
         while seen.states(id) != states && Date() < deadline { usleep(2_000) }
         XCTAssertEqual(seen.states(id), states, file: file, line: line)
