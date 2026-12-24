@@ -22,6 +22,7 @@ Say which version and platform, what an attacker can do, and how to reproduce it
 - On Android a job's rows are kept in the app's files that are not backed up
   (`<no-backup files>/video-object-tracking/`) until the app releases the job with `cancel()`.
   They hold positions and times, not pictures. The folder also names the `content://` video of
-  each job whose read access the plugin keeps.
+  each job whose read access the plugin keeps, and, for a job that finds its subject again, the
+  model's path, the options that loaded it and the subject's label.
 - For a `content://` video on Android the plugin keeps the read access the app was given
   (`takePersistableUriPermission`) until the job ends, then gives it up. It takes no other access.

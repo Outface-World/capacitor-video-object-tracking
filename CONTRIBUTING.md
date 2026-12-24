@@ -136,6 +136,12 @@ nobody has measured says `not measured`.
 The detection table is filled from the example app with the test model: **Benchmark**, then
 **Use the object clip**, pause at 1 s, **Detect**, and write down the two times the app shows.
 
+The find-again table is filled from the model tests, which track `test-fixtures/object/cover.mp4`
+from its first frame with find-again on and off: on Android
+`FindAgainOnDeviceTest.howLongTheCoverClipTakesWithFindAgainOnAndOff`, its times and rows in logcat
+under `FindAgainOnDeviceTest`; on iOS `FindAgainModelTests.testHowLongTheCoverClipTakesWithFindAgainOnAndOff`,
+its times and rows in the test's output.
+
 The 360° table is filled from the measurement tests, on the clips that `npm run fixtures:sphere --
 --measure` (5760 × 2880) and `-- --measure --size 3840x1920` make: a box tracked over 30 s from
 the first frame, and `detect()` with the test model on the frame at 1 s. The tests are skipped
