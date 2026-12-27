@@ -26,7 +26,7 @@ Both are a `FrameReader`, which the tests replace with generated frames.
 
 A track with find-again also reads each frame's colour: the two chroma planes at half the
 brightness plane's size, turned like it, with the colour standard and range the decoder names
-(`LumaFrame`'s `cb`, `cr` and `matrix`). The detector and the likeness read them; the tracker does
+(`LumaFrame`'s `u`, `v` and `matrix` on Android, `cb`, `cr` and `matrix` on iOS). The detector and the likeness read them; the tracker does
 not.
 
 ## Optical flow
@@ -91,7 +91,8 @@ frame. Points over plain background drop every frame, which loses nothing.
 ## A run
 
 `TrackRun` is one track: from the start frame forwards to the end of the range, then from the start
-frame backwards to its beginning, each side ending where the last point is lost. It hands its rows
+frame backwards to its beginning, each side ending where the last point is lost, or with
+find-again where the search ends ("Finding a subject again"). It hands its rows
 to a listener in batches and returns the whole path.
 
 - The start frame is read on its own first, and whether it has anything to follow is answered

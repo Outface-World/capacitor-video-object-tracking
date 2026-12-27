@@ -120,9 +120,9 @@ underfoot at 9 s. `npm run clip:sphere` makes it again with `ffmpeg`
 
 `npm run fixtures:object` at the root makes the object clip from `test-fixtures/object/`: a chair
 cut out of a photograph, moving over a generated background. `npm run fixtures:cover` makes the
-cover clip there: a chair cut out of another photograph moves along the top of the frame, passes
-behind a striped panel and comes out on the other side. The app copies each as it copies the
-generated clip.
+cover clip there: the same chair moves along the top of the frame, passes behind a striped panel
+and comes out on the other side. The app copies each as it copies the generated clip.
 
-The README's find-again measurements are filled from the cover clip: a box round the chair on the
+The README's find-again measurements are taken on the cover clip by the device tests
+(`FindAgainOnDeviceTest`, `FindAgainModelTests`), not in the app: a box round the chair on the
 first frame, tracked with find-again on and off.
